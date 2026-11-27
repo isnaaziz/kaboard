@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kaboard-data
+  labels: { app: kaboard }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kaboard
+  labels: { app: kaboard }
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: kaboard }
+  template:
+    metadata:
+      labels: { app: kaboard }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: kaboard
+          image: registry.example.com/kaboard:0.2.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: https
+              containerPort: 4411
+          env:
+            - name: KABOARD_DATA
+              value: /data
+            - name: KABOARD_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: kaboard, key: secret-key }
+            - name: KABOARD_TLS_CERT
+              value: /tls/tls.crt
+            - name: KABOARD_TLS_KEY
+              value: /tls/tls.key
+            - name: KABOARD_SECURE_COOKIES
+              value: "true"
+            - name: KABOARD_TRUST_PROXY
+              value: "false"
+            - name: KABOARD_LOG_LEVEL
+              value: info
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+          readinessProbe:
+            httpGet: { path: /api/auth/state, port: https, scheme: HTTPS }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/auth/state, port: https, scheme: HTTPS }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: kaboard-data
+        - name: tls
+          secret:
+            secretName: kaboard-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kaboard
+  labels: { app: kaboard }
+spec:
+  type: NodePort
+  selector: { app: kaboard }
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+      nodePort: 30441
