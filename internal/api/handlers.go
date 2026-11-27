@@ -107,10 +107,7 @@ func createTopic(ctx context.Context, c *kafka.Cluster, r *http.Request) (any, e
 		return nil, err
 	}
 	annotate(r, req.Name, fmt.Sprintf("partitions %d, replication %d", req.Partitions, req.Replication))
-	if err := c.CreateTopic(ctx, req); err != nil {
-		return nil, err
-	}
-	return c.Topic(ctx, req.Name)
+	return c.CreateTopic(ctx, req)
 }
 
 func deleteTopic(ctx context.Context, c *kafka.Cluster, r *http.Request) (any, error) {
@@ -206,4 +203,43 @@ func resetDetail(req kafka.ResetOffsets) string {
 		detail += fmt.Sprintf(" (partitions %v)", req.Partitions)
 	}
 	return detail
+}
+
+func principals(ctx context.Context, c *kafka.Cluster, _ *http.Request) (any, error) {
+	return c.Principals(ctx)
+}
+
+func setCredential(ctx context.Context, c *kafka.Cluster, r *http.Request) (any, error) {
+	req, err := decode[kafka.SetCredential](r)
+	if err != nil {
+		return nil, err
+	}
+	annotate(r, "", req.Mechanism)
+	return nil, c.SetCredential(ctx, chi.URLParam(r, "principal"), req)
+}
+
+func deletePrincipal(ctx context.Context, c *kafka.Cluster, r *http.Request) (any, error) {
+	return nil, c.DeletePrincipal(ctx, chi.URLParam(r, "principal"))
+}
+
+func addGrant(ctx context.Context, c *kafka.Cluster, r *http.Request) (any, error) {
+	req, err := decode[kafka.Grant](r)
+	if err != nil {
+		return nil, err
+	}
+	annotate(r, "", grantDetail(req))
+	return nil, c.AddGrant(ctx, chi.URLParam(r, "principal"), req)
+}
+
+func removeGrant(ctx context.Context, c *kafka.Cluster, r *http.Request) (any, error) {
+	req, err := decode[kafka.Grant](r)
+	if err != nil {
+		return nil, err
+	}
+	annotate(r, "", grantDetail(req))
+	return nil, c.RemoveGrant(ctx, chi.URLParam(r, "principal"), req)
+}
+
+func grantDetail(g kafka.Grant) string {
+	return fmt.Sprintf("%s %s (%s) %s", g.Resource, g.Name, g.Pattern, strings.Join(g.Operations, ","))
 }

@@ -142,24 +142,28 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 }
 
 var actions = map[string]string{
-	"POST /api/auth/logout":                                  "Sign out",
-	"POST /api/auth/password":                                "Change password",
-	"POST /api/clusters":                                     "Create connection",
-	"PUT /api/clusters/{cluster}/":                           "Update connection",
-	"DELETE /api/clusters/{cluster}/":                        "Remove connection",
-	"POST /api/connections/test":                             "Test connection",
-	"POST /api/users":                                        "Create user",
-	"PUT /api/users/{username}":                              "Update user",
-	"DELETE /api/users/{username}":                           "Delete user",
-	"POST /api/clusters/{cluster}/topics":                    "Create topic",
-	"DELETE /api/clusters/{cluster}/topics/{topic}":          "Delete topic",
-	"PATCH /api/clusters/{cluster}/topics/{topic}/configs":   "Update topic config",
-	"GET /api/clusters/{cluster}/topics/{topic}/messages":    "Browse messages",
-	"POST /api/clusters/{cluster}/topics/{topic}/messages":   "Produce messages",
-	"PUT /api/clusters/{cluster}/topics/{topic}/partitions":  "Add partitions",
-	"DELETE /api/clusters/{cluster}/topics/{topic}/messages": "Purge topic",
-	"DELETE /api/clusters/{cluster}/groups/{group}":          "Delete consumer group",
-	"POST /api/clusters/{cluster}/groups/{group}/reset":      "Reset offsets",
+	"POST /api/auth/logout":                                      "Sign out",
+	"POST /api/auth/password":                                    "Change password",
+	"POST /api/clusters":                                         "Create connection",
+	"PUT /api/clusters/{cluster}/":                               "Update connection",
+	"DELETE /api/clusters/{cluster}/":                            "Remove connection",
+	"POST /api/connections/test":                                 "Test connection",
+	"POST /api/users":                                            "Create user",
+	"PUT /api/users/{username}":                                  "Update user",
+	"DELETE /api/users/{username}":                               "Delete user",
+	"POST /api/clusters/{cluster}/topics":                        "Create topic",
+	"DELETE /api/clusters/{cluster}/topics/{topic}":              "Delete topic",
+	"PATCH /api/clusters/{cluster}/topics/{topic}/configs":       "Update topic config",
+	"GET /api/clusters/{cluster}/topics/{topic}/messages":        "Browse messages",
+	"POST /api/clusters/{cluster}/topics/{topic}/messages":       "Produce messages",
+	"PUT /api/clusters/{cluster}/topics/{topic}/partitions":      "Add partitions",
+	"DELETE /api/clusters/{cluster}/topics/{topic}/messages":     "Purge topic",
+	"DELETE /api/clusters/{cluster}/groups/{group}":              "Delete consumer group",
+	"POST /api/clusters/{cluster}/groups/{group}/reset":          "Reset offsets",
+	"PUT /api/clusters/{cluster}/principals/{principal}":         "Set Kafka user password",
+	"DELETE /api/clusters/{cluster}/principals/{principal}":      "Delete Kafka user",
+	"POST /api/clusters/{cluster}/principals/{principal}/acls":   "Grant Kafka ACL",
+	"DELETE /api/clusters/{cluster}/principals/{principal}/acls": "Revoke Kafka ACL",
 }
 
 func (s *Server) recordAudit(next http.Handler) http.Handler {
@@ -177,7 +181,7 @@ func (s *Server) recordAudit(next http.Handler) http.Handler {
 			action = key
 		}
 		target := n.target
-		for _, p := range []string{"topic", "group", "username"} {
+		for _, p := range []string{"topic", "group", "username", "principal"} {
 			if v := rctx.URLParam(p); v != "" && target == "" {
 				target = v
 			}

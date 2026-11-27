@@ -125,9 +125,10 @@ func (c *Cluster) Topic(ctx context.Context, name string) (Topic, error) {
 	return Topic{TopicSummary: summarize(d, starts, ends, sizes), PartitionList: parts, Configs: configs}, nil
 }
 
-func (c *Cluster) CreateTopic(ctx context.Context, req CreateTopic) error {
+// CreateTopic answers from the create response: metadata for a fresh topic lags, so re-reading it right away fails.
+func (c *Cluster) CreateTopic(ctx context.Context, req CreateTopic) (TopicSummary, error) {
 	if req.Name == "" {
-		return fmt.Errorf("%w: topic name is required", ErrInvalid)
+		return TopicSummary{}, fmt.Errorf("%w: topic name is required", ErrInvalid)
 	}
 	if req.Partitions == 0 {
 		req.Partitions = -1
@@ -137,12 +138,15 @@ func (c *Cluster) CreateTopic(ctx context.Context, req CreateTopic) error {
 	}
 	resp, err := c.admin.CreateTopic(ctx, req.Partitions, req.Replication, req.Configs, req.Name)
 	if err != nil {
-		return err
+		return TopicSummary{}, err
 	}
 	if errors.Is(resp.Err, kerr.TopicAlreadyExists) {
-		return fmt.Errorf("%w: topic %q already exists", ErrConflict, req.Name)
+		return TopicSummary{}, fmt.Errorf("%w: topic %q already exists", ErrConflict, req.Name)
 	}
-	return wrap(resp.Err, resp.ErrMessage)
+	if err := wrap(resp.Err, resp.ErrMessage); err != nil {
+		return TopicSummary{}, err
+	}
+	return TopicSummary{Name: req.Name, Partitions: int(resp.NumPartitions), Replication: int(resp.ReplicationFactor)}, nil
 }
 
 func (c *Cluster) DeleteTopic(ctx context.Context, name string) error {

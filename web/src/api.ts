@@ -161,7 +161,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+export type KafkaGrant = { resource: "topic" | "group"; name: string; pattern: "literal" | "prefixed"; operations: string[] };
+export type KafkaPrincipal = { name: string; mechanisms: string[]; grants: KafkaGrant[] };
+export type KafkaPrincipals = { users: KafkaPrincipal[]; aclError?: string };
+
 const c = (cluster: string) => `/clusters/${encodeURIComponent(cluster)}`;
+const pr = (cluster: string, user: string) => `${c(cluster)}/principals/${encodeURIComponent(user)}`;
 const t = (cluster: string, topic: string) => `${c(cluster)}/topics/${encodeURIComponent(topic)}`;
 const g = (cluster: string, group: string) => `${c(cluster)}/groups/${encodeURIComponent(group)}`;
 
@@ -202,6 +207,11 @@ export const api = {
   deleteGroup: (cluster: string, group: string) => request<void>("DELETE", g(cluster, group)),
   resetOffsets: (cluster: string, group: string, body: ResetOffsets) =>
     request<void>("POST", `${g(cluster, group)}/reset`, body),
+  principals: (cluster: string) => request<KafkaPrincipals>("GET", `${c(cluster)}/principals`),
+  setCredential: (cluster: string, user: string, body: { mechanism: string; password: string }) => request<void>("PUT", pr(cluster, user), body),
+  deletePrincipal: (cluster: string, user: string) => request<void>("DELETE", pr(cluster, user)),
+  addGrant: (cluster: string, user: string, grant: KafkaGrant) => request<void>("POST", `${pr(cluster, user)}/acls`, grant),
+  removeGrant: (cluster: string, user: string, grant: KafkaGrant) => request<void>("DELETE", `${pr(cluster, user)}/acls`, grant),
   messagesUrl: (cluster: string, topic: string, params: Record<string, string | number | undefined>) => {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));

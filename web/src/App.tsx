@@ -15,6 +15,7 @@ import { Clusters } from "./pages/Clusters";
 import { GroupView } from "./pages/GroupView";
 import { Groups } from "./pages/Groups";
 import { Health } from "./pages/Health";
+import { KafkaUsers } from "./pages/KafkaUsers";
 import { Login } from "./pages/Login";
 import { Topics } from "./pages/Topics";
 import { TopicView } from "./pages/TopicView";
@@ -43,6 +44,7 @@ export function App() {
               <Route path="groups/:group" element={<GroupView />} />
               <Route path="brokers" element={<Brokers />} />
               <Route path="health" element={<Health />} />
+              <Route path="principals" element={<KafkaUsers />} />
             </Route>
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -133,6 +135,11 @@ function Shell() {
             <NavLink to={`${base}/brokers`} className={navClass}>
               Brokers
             </NavLink>
+            {roleFor(cluster) === "admin" && (
+              <NavLink to={`${base}/principals`} className={navClass}>
+                Kafka Users
+              </NavLink>
+            )}
           </nav>
         )}
         <div className="mt-auto flex flex-col gap-0.5">
