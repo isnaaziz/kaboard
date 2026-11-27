@@ -3,7 +3,8 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
-RUN npm run build
+ARG COMMIT=""
+RUN VITE_COMMIT=$COMMIT npm run build
 
 FROM golang:1.26-alpine AS api
 WORKDIR /src

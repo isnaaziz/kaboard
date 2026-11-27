@@ -18,6 +18,7 @@ import (
 	"kaboard/internal/audit"
 	"kaboard/internal/auth"
 	"kaboard/internal/kafka"
+	"kaboard/internal/model"
 	"kaboard/internal/secret"
 	"kaboard/internal/store"
 	"kaboard/web"
@@ -125,7 +126,7 @@ func bootstrap(st *store.Store) error {
 	if brokers == "" || len(st.All()) > 0 {
 		return nil
 	}
-	return st.Put("", store.Cluster{Name: envOr("KAFKA_CLUSTER_NAME", "local"), Brokers: strings.Split(brokers, ",")})
+	return st.Put("", model.ClusterConfig{Name: envOr("KAFKA_CLUSTER_NAME", "local"), Brokers: strings.Split(brokers, ",")})
 }
 
 func level() slog.Level {

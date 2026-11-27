@@ -6,10 +6,10 @@ type Tone = "success" | "error" | "info";
 
 type Item = { id: number; tone: Tone; title: string; description?: string };
 
-const tones: Record<Tone, { icon: string; color: string; label: string }> = {
-  success: { icon: "✓", color: "#0ca30c", label: "Success" },
-  error: { icon: "✕", color: "#d03b3b", label: "Error" },
-  info: { icon: "i", color: "#6366f1", label: "Info" },
+const tones: Record<Tone, { icon: string; dot: string; label: string }> = {
+  success: { icon: "✓", dot: "bg-emerald-500", label: "Success" },
+  error: { icon: "✕", dot: "bg-rose-500", label: "Error" },
+  info: { icon: "i", dot: "bg-indigo-500", label: "Info" },
 };
 
 const maxVisible = 5;
@@ -46,7 +46,7 @@ export const toast = {
 export function Toaster() {
   const list = useSyncExternalStore(subscribe, () => items);
   return createPortal(
-    <div aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-[100] flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-2">
+    <div aria-live="polite" className="pointer-events-none fixed top-20 right-4 z-[100] flex w-96 max-w-[calc(100vw-2rem)] flex-col-reverse gap-2">
       {list.map((t) => (
         <div
           key={t.id}
@@ -54,8 +54,7 @@ export function Toaster() {
           className="animate-toast-in pointer-events-auto flex items-start gap-3 rounded-lg border border-zinc-700 bg-zinc-900/95 p-3 shadow-xl shadow-black/40 backdrop-blur"
         >
           <span
-            className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-bold text-black"
-            style={{ background: tones[t.tone].color }}
+            className={cx("mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-bold text-white", tones[t.tone].dot)}
             role="img"
             aria-label={tones[t.tone].label}
           >

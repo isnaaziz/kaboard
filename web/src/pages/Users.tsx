@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, type Role, type UserInput, type UserView } from "../api";
+import { api, type Role, type UserInput, type UserView, queries } from "../api";
 import { useAuth } from "../auth";
 import { Menu } from "../components/Menu";
 import { Modal, useConfirm } from "../components/Modal";
 import { Select, type Option } from "../components/Select";
 import { toast } from "../components/Toast";
 import { Badge, Button, Field, Page, Query, submit, Table, Td, Th, Tr, type Tone } from "../components/ui";
+import { Avatar } from "../components/Avatar";
 import { PasswordInput } from "../components/PasswordInput";
 
 type GlobalRole = Exclude<Role, "none">;
@@ -33,14 +34,14 @@ export function Users() {
   const { user: me } = useAuth();
   const client = useQueryClient();
   const confirm = useConfirm();
-  const q = useQuery({ queryKey: ["users"], queryFn: api.users });
+  const q = useQuery(queries.users());
   const [editing, setEditing] = useState<UserView | "new" | null>(null);
 
   const remove = useMutation({
     mutationFn: (username: string) => api.deleteUser(username),
     meta: { error: "Could not delete user" },
     onSuccess: (_, username) => {
-      client.invalidateQueries({ queryKey: ["users"] });
+      client.invalidateQueries({ queryKey: queries.users().queryKey });
       toast.success("User deleted", username);
     },
   });
@@ -62,6 +63,7 @@ export function Users() {
   return (
     <Page
       title="Users"
+      description="Who can sign in to Kaboard and what they can do"
       actions={
         <Button variant="primary" onClick={() => setEditing("new")}>
           Add user
@@ -125,7 +127,7 @@ export function Users() {
 
 function UserForm({ user, self, onClose }: { user: UserView | null; self: boolean; onClose: () => void }) {
   const client = useQueryClient();
-  const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters, staleTime: Infinity });
+  const clusters = useQuery(queries.clusters());
   const [form, setForm] = useState<UserInput>({
     username: user?.username ?? "",
     password: "",
@@ -138,7 +140,7 @@ function UserForm({ user, self, onClose }: { user: UserView | null; self: boolea
     mutationFn: () => (user ? api.updateUser(user.username, form) : api.createUser(form)),
     meta: { error: user ? "Could not update user" : "Could not create user" },
     onSuccess: (saved) => {
-      client.invalidateQueries({ queryKey: ["users"] });
+      client.invalidateQueries({ queryKey: queries.users().queryKey });
       toast.success(user ? "User updated" : "User created", `${saved.username} · ${saved.role}`);
       onClose();
     },
@@ -211,6 +213,3 @@ function UserForm({ user, self, onClose }: { user: UserView | null; self: boolea
   );
 }
 
-export function Avatar({ name }: { name: string }) {
-  return <span className="grid size-7 shrink-0 place-items-center rounded-full bg-indigo-500/20 text-xs font-semibold text-indigo-200 uppercase">{name.slice(0, 2)}</span>;
-}

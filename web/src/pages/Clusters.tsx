@@ -1,20 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
-import { api, type ClusterConfig } from "../api";
+import { api, type ClusterConfig, queries } from "../api";
 import { useAuth } from "../auth";
 import { Menu, type MenuItem } from "../components/Menu";
 import { useConfirm } from "../components/Modal";
 import { toast } from "../components/Toast";
-import { ButtonLink, cx, Page, Query } from "../components/ui";
+import { ButtonLink, cx, glow, Page, Query } from "../components/ui";
 
 export function Clusters() {
   const { isAdmin } = useAuth();
-  const q = useQuery({ queryKey: ["clusters"], queryFn: api.clusters, staleTime: Infinity });
+  const q = useQuery(queries.clusters());
 
   return (
     <Page
       title="Connections"
+      description="Kafka clusters this Kaboard connects to"
       actions={
         isAdmin && (
           <ButtonLink to="/clusters/new" variant="primary">
@@ -56,7 +57,7 @@ function ConnectionCard({ cluster: c }: { cluster: ClusterConfig }) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const confirm = useConfirm();
-  const health = useQuery({ queryKey: ["overview", c.name], queryFn: () => api.overview(c.name), retry: false, staleTime: 30_000 });
+  const health = useQuery({ ...queries.overview(c.name), retry: false, staleTime: 30_000 });
   const base = `/c/${encodeURIComponent(c.name)}`;
 
   const test = useMutation({
@@ -69,7 +70,7 @@ function ConnectionCard({ cluster: c }: { cluster: ClusterConfig }) {
     mutationFn: () => api.deleteCluster(c.name),
     meta: { error: "Could not remove connection" },
     onSuccess: () => {
-      client.invalidateQueries({ queryKey: ["clusters"] });
+      client.invalidateQueries({ queryKey: queries.clusters().queryKey });
       toast.success("Connection removed", c.name);
     },
   });
@@ -91,7 +92,7 @@ function ConnectionCard({ cluster: c }: { cluster: ClusterConfig }) {
   const state = health.isPending ? "checking" : health.isSuccess ? "online" : "offline";
 
   return (
-    <article className="flex min-h-72 flex-col gap-5 rounded-xl border border-zinc-800 bg-zinc-900/60 p-5 transition hover:border-zinc-700">
+    <article className={cx("flex min-h-72 flex-col gap-5 rounded-xl border border-zinc-800 bg-zinc-900/60 p-5", glow)}>
       <header className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-zinc-800 text-zinc-100">

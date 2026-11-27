@@ -9,84 +9,24 @@ import (
 	"sync"
 	"time"
 
+	"kaboard/internal/model"
+
 	"github.com/twmb/franz-go/pkg/kadm"
 )
 
 const (
-	sampleEvery   = 5 * time.Second
-	sampleTimeout = 10 * time.Second
-	historySize   = 720
-	trendWindow   = 12
-	idleAfter     = 10 * time.Minute
-	lagThreshold  = 1000
-	maxCells      = 2000
-	topTopics     = 10
+	sampleEvery    = 5 * time.Second
+	maxSampleEvery = time.Minute
+	sampleLoad     = 4
+	sampleTimeout  = 10 * time.Second
+	historySize    = 720
+	topicHistory   = 180
+	trendSpan      = time.Minute
+	idleAfter      = 10 * time.Minute
+	lagThreshold   = 1000
+	maxCells       = 2000
+	topTopics      = 10
 )
-
-const (
-	StatusGood     = "good"
-	StatusWarning  = "warning"
-	StatusCritical = "critical"
-)
-
-type Point struct {
-	T        int64   `json:"t"`
-	Produced float64 `json:"produced"`
-	Consumed float64 `json:"consumed"`
-	Lag      int64   `json:"lag"`
-}
-
-type Check struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-	Title  string `json:"title"`
-	Detail string `json:"detail"`
-}
-
-type TopicRate struct {
-	Name            string  `json:"name"`
-	Rate            float64 `json:"rate"`
-	Partitions      int     `json:"partitions"`
-	UnderReplicated int     `json:"underReplicated"`
-	Offline         int     `json:"offline"`
-}
-
-type GroupHealth struct {
-	Name     string  `json:"name"`
-	State    string  `json:"state"`
-	Members  int     `json:"members"`
-	Lag      int64   `json:"lag"`
-	LagDelta int64   `json:"lagDelta"`
-	Rate     float64 `json:"rate"`
-}
-
-type PartitionCell struct {
-	Topic     string `json:"topic"`
-	Partition int32  `json:"partition"`
-	Leader    int32  `json:"leader"`
-	Replicas  int    `json:"replicas"`
-	ISR       int    `json:"isr"`
-	Status    string `json:"status"`
-}
-
-type Health struct {
-	Status          string          `json:"status"`
-	UpdatedAt       int64           `json:"updatedAt"`
-	Error           string          `json:"error,omitempty"`
-	Brokers         int             `json:"brokers"`
-	ExpectedBrokers int             `json:"expectedBrokers"`
-	Controller      int32           `json:"controller"`
-	Topics          int             `json:"topics"`
-	Partitions      int             `json:"partitions"`
-	UnderReplicated int             `json:"underReplicated"`
-	Offline         int             `json:"offline"`
-	Groups          int             `json:"groups"`
-	Checks          []Check         `json:"checks"`
-	Series          []Point         `json:"series"`
-	TopTopics       []TopicRate     `json:"topTopics"`
-	GroupList       []GroupHealth   `json:"groupList"`
-	Cells           []PartitionCell `json:"cells"`
-}
 
 type sample struct {
 	at          time.Time
@@ -105,23 +45,37 @@ type monitor struct {
 	running     bool
 	lastAccess  time.Time
 	window      []sample
-	series      []Point
-	topicSeries map[string][]Point
+	interval    time.Duration
+	series      *ring[model.Point]
+	topicSeries map[string]*ring[model.Point]
 	maxBrokers  int
-	health      Health
+	health      model.Health
+	groupLags   kadm.DescribedGroupLags
+	groupsAt    time.Time
 }
 
-func (c *Cluster) Health(ctx context.Context) Health {
+func newMonitor(c *Cluster) *monitor {
+	return &monitor{cluster: c, interval: sampleEvery, series: newRing[model.Point](historySize), topicSeries: map[string]*ring[model.Point]{}}
+}
+
+func nextInterval(took time.Duration) time.Duration {
+	return min(max(sampleEvery, took*sampleLoad), maxSampleEvery)
+}
+
+func (c *Cluster) Health(ctx context.Context) model.Health {
 	c.monitor.touch(ctx, c.ctx)
 	return c.monitor.snapshot()
 }
 
-func (c *Cluster) TopicThroughput(ctx context.Context, topic string) []Point {
+func (c *Cluster) TopicThroughput(ctx context.Context, topic string) []model.Point {
 	m := c.monitor
 	m.touch(ctx, c.ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]Point{}, m.topicSeries[topic]...)
+	if r := m.topicSeries[topic]; r != nil {
+		return r.all()
+	}
+	return []model.Point{}
 }
 
 func (m *monitor) touch(ctx, background context.Context) {
@@ -140,50 +94,76 @@ func (m *monitor) touch(ctx, background context.Context) {
 }
 
 func (m *monitor) run(ctx context.Context) {
-	t := time.NewTicker(sampleEvery)
-	defer t.Stop()
+	timer := time.NewTimer(m.period())
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
-			m.mu.Lock()
-			idle := time.Since(m.lastAccess) > idleAfter
-			if idle {
-				m.running = false
-			}
-			m.mu.Unlock()
-			if idle {
+		case <-timer.C:
+			if m.stopIfIdle() {
 				return
 			}
 			m.tick(ctx)
+			timer.Reset(m.period())
 		}
 	}
 }
 
-func (m *monitor) snapshot() Health {
+func (m *monitor) period() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.interval
+}
+
+func (m *monitor) stopIfIdle() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if time.Since(m.lastAccess) <= idleAfter {
+		return false
+	}
+	m.running = false
+	return true
+}
+
+func (m *monitor) recentGroups() (kadm.DescribedGroupLags, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.groupLags, m.running && !m.groupsAt.IsZero() && time.Since(m.groupsAt) < 2*m.interval
+}
+
+func (m *monitor) forgetGroups() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.groupsAt = time.Time{}
+}
+
+func (m *monitor) snapshot() model.Health {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	h := m.health
-	h.Series = append([]Point{}, m.series...)
+	h.Series = m.series.all()
 	return h
 }
 
 func (m *monitor) tick(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, sampleTimeout)
 	defer cancel()
+	started := time.Now()
 	meta, cur, groups, err := m.collect(ctx)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
+	m.interval = nextInterval(now.Sub(started))
 	if err != nil {
-		m.health.Status, m.health.Error, m.health.UpdatedAt = StatusCritical, err.Error(), now.UnixMilli()
+		m.health.Status, m.health.Error, m.health.UpdatedAt = model.StatusCritical, err.Error(), now.UnixMilli()
 		m.health.TopTopics, m.health.GroupList, m.health.Cells = orEmpty(m.health.TopTopics), orEmpty(m.health.GroupList), orEmpty(m.health.Cells)
-		m.health.Checks = []Check{{ID: "reachable", Status: StatusCritical, Title: "Cluster unreachable", Detail: err.Error()}}
+		m.health.Checks = []model.Check{{ID: "reachable", Status: model.StatusCritical, Title: "Cluster unreachable", Detail: err.Error()}}
 		return
 	}
 	m.maxBrokers = max(m.maxBrokers, len(meta.Brokers))
+	m.groupLags, m.groupsAt = groups, now
 
 	var prev *sample
 	if len(m.window) > 0 {
@@ -194,7 +174,7 @@ func (m *monitor) tick(ctx context.Context) {
 		oldest = &m.window[0]
 	}
 
-	h := Health{UpdatedAt: now.UnixMilli(), Brokers: len(meta.Brokers), ExpectedBrokers: m.maxBrokers, Controller: meta.Controller, Groups: len(groups)}
+	h := model.Health{UpdatedAt: now.UnixMilli(), SampleEveryMs: m.interval.Milliseconds(), Brokers: len(meta.Brokers), ExpectedBrokers: m.maxBrokers, Controller: meta.Controller, Groups: len(groups)}
 	rates := map[string]float64{}
 	var produced, consumed float64
 	if prev != nil {
@@ -204,7 +184,9 @@ func (m *monitor) tick(ctx context.Context) {
 	}
 
 	topics := m.topics(meta, rates, &h)
-	slices.SortFunc(topics, func(a, b TopicRate) int { return cmp.Or(cmp.Compare(b.Rate, a.Rate), cmp.Compare(a.Name, b.Name)) })
+	slices.SortFunc(topics, func(a, b model.TopicRate) int {
+		return cmp.Or(cmp.Compare(b.Rate, a.Rate), cmp.Compare(a.Name, b.Name))
+	})
 	h.TopTopics = topics[:min(len(topics), topTopics)]
 	h.GroupList = m.groups(groups, cur, prev, oldest)
 
@@ -213,16 +195,16 @@ func (m *monitor) tick(ctx context.Context) {
 		lag += l
 	}
 	if prev != nil {
-		m.series = appendPoint(m.series, Point{T: now.UnixMilli(), Produced: produced, Consumed: consumed, Lag: lag})
+		m.series.push(model.Point{T: now.UnixMilli(), Produced: produced, Consumed: consumed, Lag: lag})
 		m.recordTopics(cur, prev, rates, now)
 	}
 	m.window = append(m.window, cur)
-	if len(m.window) > trendWindow {
-		m.window = slices.Delete(m.window, 0, len(m.window)-trendWindow)
+	for len(m.window) > 1 && now.Sub(m.window[0].at) > trendSpan {
+		m.window = m.window[1:]
 	}
 
 	h.Checks = checks(h)
-	h.Status = StatusGood
+	h.Status = model.StatusGood
 	for _, c := range h.Checks {
 		h.Status = worst(h.Status, c.Status)
 	}
@@ -275,25 +257,25 @@ func (m *monitor) collect(ctx context.Context) (kadm.Metadata, sample, kadm.Desc
 	return meta, cur, lags, nil
 }
 
-func (m *monitor) topics(meta kadm.Metadata, rates map[string]float64, h *Health) []TopicRate {
-	out := make([]TopicRate, 0, len(meta.Topics))
-	h.Cells = []PartitionCell{}
+func (m *monitor) topics(meta kadm.Metadata, rates map[string]float64, h *model.Health) []model.TopicRate {
+	out := make([]model.TopicRate, 0, len(meta.Topics))
+	h.Cells = []model.PartitionCell{}
 	for _, t := range meta.Topics.Sorted() {
 		if t.IsInternal {
 			continue
 		}
 		h.Topics++
-		tr := TopicRate{Name: t.Topic, Rate: rates[t.Topic], Partitions: len(t.Partitions)}
+		tr := model.TopicRate{Name: t.Topic, Rate: rates[t.Topic], Partitions: len(t.Partitions)}
 		for _, p := range t.Partitions.Sorted() {
 			h.Partitions++
-			cell := PartitionCell{Topic: t.Topic, Partition: p.Partition, Leader: p.Leader, Replicas: len(p.Replicas), ISR: len(p.ISR), Status: StatusGood}
+			cell := model.PartitionCell{Topic: t.Topic, Partition: p.Partition, Leader: p.Leader, Replicas: len(p.Replicas), ISR: len(p.ISR), Status: model.StatusGood}
 			switch {
 			case p.Leader < 0:
-				cell.Status = StatusCritical
+				cell.Status = model.StatusCritical
 				tr.Offline++
 				h.Offline++
 			case len(p.ISR) < len(p.Replicas):
-				cell.Status = StatusWarning
+				cell.Status = model.StatusWarning
 				tr.UnderReplicated++
 				h.UnderReplicated++
 			}
@@ -306,10 +288,10 @@ func (m *monitor) topics(meta kadm.Metadata, rates map[string]float64, h *Health
 	return out
 }
 
-func (m *monitor) groups(lags kadm.DescribedGroupLags, cur sample, prev, oldest *sample) []GroupHealth {
-	out := make([]GroupHealth, 0, len(lags))
+func (m *monitor) groups(lags kadm.DescribedGroupLags, cur sample, prev, oldest *sample) []model.GroupHealth {
+	out := make([]model.GroupHealth, 0, len(lags))
 	for name, l := range lags {
-		g := GroupHealth{Name: name, State: l.State, Members: len(l.Members), Lag: cur.lags[name]}
+		g := model.GroupHealth{Name: name, State: l.State, Members: len(l.Members), Lag: cur.lags[name]}
 		if oldest != nil {
 			if before, ok := oldest.lags[name]; ok {
 				g.LagDelta = g.Lag - before
@@ -322,7 +304,9 @@ func (m *monitor) groups(lags kadm.DescribedGroupLags, cur sample, prev, oldest 
 		}
 		out = append(out, g)
 	}
-	slices.SortFunc(out, func(a, b GroupHealth) int { return cmp.Or(cmp.Compare(b.Lag, a.Lag), cmp.Compare(a.Name, b.Name)) })
+	slices.SortFunc(out, func(a, b model.GroupHealth) int {
+		return cmp.Or(cmp.Compare(b.Lag, a.Lag), cmp.Compare(a.Name, b.Name))
+	})
 	return out
 }
 
@@ -334,26 +318,18 @@ func (m *monitor) recordTopics(cur sample, prev *sample, produced map[string]flo
 			consumed[k.topic] += float64(v-before) / dt
 		}
 	}
-	if m.topicSeries == nil {
-		m.topicSeries = map[string][]Point{}
-	}
 	for name := range m.topicSeries {
 		if _, ok := cur.ends[name]; !ok {
 			delete(m.topicSeries, name)
 		}
 	}
 	for name := range cur.ends {
-		p := Point{T: now.UnixMilli(), Produced: produced[name], Consumed: consumed[name], Lag: cur.topicLags[name]}
-		m.topicSeries[name] = appendPoint(m.topicSeries[name], p)
+		p := model.Point{T: now.UnixMilli(), Produced: produced[name], Consumed: consumed[name], Lag: cur.topicLags[name]}
+		if m.topicSeries[name] == nil {
+			m.topicSeries[name] = newRing[model.Point](topicHistory)
+		}
+		m.topicSeries[name].push(p)
 	}
-}
-
-func appendPoint(s []Point, p Point) []Point {
-	s = append(s, p)
-	if len(s) > historySize {
-		s = slices.Delete(s, 0, len(s)-historySize)
-	}
-	return s
 }
 
 func rate(cur, prev map[string]int64, dt float64, per map[string]float64) float64 {
@@ -375,31 +351,31 @@ func rate(cur, prev map[string]int64, dt float64, per map[string]float64) float6
 	return total
 }
 
-func checks(h Health) []Check {
-	out := []Check{}
+func checks(h model.Health) []model.Check {
+	out := []model.Check{}
 	add := func(id, status, title, detail string) {
-		out = append(out, Check{ID: id, Status: status, Title: title, Detail: detail})
+		out = append(out, model.Check{ID: id, Status: status, Title: title, Detail: detail})
 	}
 
 	if h.Brokers < h.ExpectedBrokers {
-		add("brokers", StatusCritical, "Broker offline", fmt.Sprintf("%d of %d brokers online", h.Brokers, h.ExpectedBrokers))
+		add("brokers", model.StatusCritical, "Broker offline", fmt.Sprintf("%d of %d brokers online", h.Brokers, h.ExpectedBrokers))
 	} else {
-		add("brokers", StatusGood, "Brokers online", fmt.Sprintf("%d brokers responding", h.Brokers))
+		add("brokers", model.StatusGood, "Brokers online", fmt.Sprintf("%d brokers responding", h.Brokers))
 	}
 
 	if h.Controller < 0 {
-		add("controller", StatusCritical, "No active controller", "the cluster has no elected controller")
+		add("controller", model.StatusCritical, "No active controller", "the cluster has no elected controller")
 	} else {
-		add("controller", StatusGood, "Controller elected", fmt.Sprintf("broker %d is the active controller", h.Controller))
+		add("controller", model.StatusGood, "Controller elected", fmt.Sprintf("broker %d is the active controller", h.Controller))
 	}
 
 	switch {
 	case h.Offline > 0:
-		add("partitions", StatusCritical, "Offline partitions", fmt.Sprintf("%d partitions have no leader", h.Offline))
+		add("partitions", model.StatusCritical, "Offline partitions", fmt.Sprintf("%d partitions have no leader", h.Offline))
 	case h.UnderReplicated > 0:
-		add("partitions", StatusWarning, "Under-replicated partitions", fmt.Sprintf("%d partitions are missing in-sync replicas", h.UnderReplicated))
+		add("partitions", model.StatusWarning, "Under-replicated partitions", fmt.Sprintf("%d partitions are missing in-sync replicas", h.UnderReplicated))
 	default:
-		add("partitions", StatusGood, "Partitions healthy", fmt.Sprintf("%d partitions across %d topics fully replicated", h.Partitions, h.Topics))
+		add("partitions", model.StatusGood, "Partitions healthy", fmt.Sprintf("%d partitions across %d topics fully replicated", h.Partitions, h.Topics))
 	}
 
 	var behind, rebalancing []string
@@ -412,12 +388,12 @@ func checks(h Health) []Check {
 		}
 	}
 	if len(behind) > 0 {
-		add("lag", StatusWarning, "Consumers falling behind", fmt.Sprintf("lag is growing for %s", list(behind)))
+		add("lag", model.StatusWarning, "Consumers falling behind", fmt.Sprintf("lag is growing for %s", list(behind)))
 	} else {
-		add("lag", StatusGood, "Consumers keeping up", fmt.Sprintf("%d groups with no growing lag", h.Groups))
+		add("lag", model.StatusGood, "Consumers keeping up", fmt.Sprintf("%d groups with no growing lag", h.Groups))
 	}
 	if len(rebalancing) > 0 {
-		add("rebalance", StatusWarning, "Groups rebalancing", list(rebalancing))
+		add("rebalance", model.StatusWarning, "Groups rebalancing", list(rebalancing))
 	}
 	return out
 }
@@ -430,7 +406,7 @@ func list(names []string) string {
 }
 
 func worst(a, b string) string {
-	rank := map[string]int{StatusGood: 0, StatusWarning: 1, StatusCritical: 2}
+	rank := map[string]int{model.StatusGood: 0, model.StatusWarning: 1, model.StatusCritical: 2}
 	if rank[b] > rank[a] {
 		return b
 	}

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"kaboard/internal/model"
 )
 
 const (
@@ -24,15 +26,6 @@ const (
 )
 
 var jsonText = map[string]bool{JSON: true, "avro": true, "protobuf": true, "json-schema": true}
-
-type Payload struct {
-	Format string `json:"format"`
-	Text   string `json:"text"`
-	Size   int    `json:"size"`
-
-	SchemaID int    `json:"schemaId,omitempty"`
-	Raw      string `json:"raw,omitempty"`
-}
 
 type Decoder func([]byte) (string, bool)
 
@@ -67,9 +60,9 @@ func Formats() []string {
 	return out
 }
 
-func Decode(b []byte, format string) Payload {
+func Decode(b []byte, format string) model.Payload {
 	if b == nil {
-		return Payload{Format: Null}
+		return model.Payload{Format: Null}
 	}
 	mu.RLock()
 	defer mu.RUnlock()
@@ -80,11 +73,11 @@ func Decode(b []byte, format string) Payload {
 	for _, name := range chain {
 		if d, ok := decoders[name]; ok {
 			if text, ok := d(b); ok {
-				return Payload{Format: name, Text: text, Size: len(b)}
+				return model.Payload{Format: name, Text: text, Size: len(b)}
 			}
 		}
 	}
-	return Payload{Format: Hex, Text: hex.EncodeToString(b), Size: len(b)}
+	return model.Payload{Format: Hex, Text: hex.EncodeToString(b), Size: len(b)}
 }
 
 func Encode(text *string, encoding string) ([]byte, error) {
@@ -102,7 +95,7 @@ func Encode(text *string, encoding string) ([]byte, error) {
 	return nil, fmt.Errorf("unsupported encoding %q", encoding)
 }
 
-func (p Payload) Value() any {
+func Value(p model.Payload) any {
 	if p.Format == Null {
 		return nil
 	}

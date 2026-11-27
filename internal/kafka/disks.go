@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"kaboard/internal/model"
 )
 
 const (
@@ -13,19 +15,6 @@ const (
 	diskHistory     = 2 * time.Hour
 	diskMinWindow   = 5 * time.Minute
 )
-
-type BrokerDisk struct {
-	Broker int32 `json:"broker"`
-	Data   int64 `json:"data"`
-	// Total and Free are -1 when the broker does not report volume sizes (Kafka < 3.3).
-	Total        int64    `json:"total"`
-	Free         int64    `json:"free"`
-	Dirs         int      `json:"dirs"`
-	Error        string   `json:"error,omitempty"`
-	GrowthPerSec *float64 `json:"growthPerSec,omitempty"`
-	FullInSec    *float64 `json:"fullInSec,omitempty"`
-	WindowSec    float64  `json:"windowSec"`
-}
 
 type diskSample struct {
 	at   time.Time
@@ -37,14 +26,14 @@ type diskTracker struct {
 	samples map[int32][]diskSample
 }
 
-func (c *Cluster) Disks(ctx context.Context) ([]BrokerDisk, error) {
+func (c *Cluster) Disks(ctx context.Context) ([]model.BrokerDisk, error) {
 	dirs, err := c.admin.DescribeAllLogDirs(ctx, nil)
 	if err != nil && len(dirs) == 0 {
 		return nil, err
 	}
-	out := make([]BrokerDisk, 0, len(dirs))
+	out := make([]model.BrokerDisk, 0, len(dirs))
 	for broker, ds := range dirs {
-		d := BrokerDisk{Broker: broker, Total: -1, Free: -1}
+		d := model.BrokerDisk{Broker: broker, Total: -1, Free: -1}
 		volumes := map[[2]int64]bool{}
 		for _, dir := range ds {
 			if dir.Err != nil {
@@ -67,12 +56,12 @@ func (c *Cluster) Disks(ctx context.Context) ([]BrokerDisk, error) {
 		}
 		out = append(out, d)
 	}
-	slices.SortFunc(out, func(a, b BrokerDisk) int { return cmp.Compare(a.Broker, b.Broker) })
+	slices.SortFunc(out, func(a, b model.BrokerDisk) int { return cmp.Compare(a.Broker, b.Broker) })
 	c.disks.observe(out, time.Now())
 	return out, nil
 }
 
-func (t *diskTracker) observe(disks []BrokerDisk, now time.Time) {
+func (t *diskTracker) observe(disks []model.BrokerDisk, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.samples == nil {

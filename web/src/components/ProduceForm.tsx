@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, type Header, type ProduceRecord } from "../api";
+import { api, type Header, type ProduceRecord, queries } from "../api";
 import { options, Select } from "./Select";
 import { toast } from "./Toast";
 import { Button, fmt, Note, submit } from "./ui";
@@ -34,7 +34,7 @@ export function ProduceForm({ cluster, topic, partitions, draft }: Props) {
     },
     meta: { error: "Produce failed" },
     onSuccess: (sent) => {
-      client.invalidateQueries({ queryKey: ["topic", cluster, topic] });
+      client.invalidateQueries({ queryKey: queries.topic(cluster, topic).queryKey });
       toast.success(sent.length > 1 ? `${fmt.format(sent.length)} messages produced` : "Message produced", `${topic} · partition ${sent[0].partition} · offset ${fmt.format(sent[0].offset)}`);
     },
   });

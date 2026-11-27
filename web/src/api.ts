@@ -1,3 +1,5 @@
+import { queryOptions } from "@tanstack/react-query";
+
 export type Sasl = { mechanism: string; username: string; password?: string };
 export type Tls = { enabled: boolean; insecureSkipVerify: boolean; ca?: string; cert?: string; key?: string };
 export type SchemaRegistry = { url: string; username?: string; password?: string };
@@ -98,6 +100,7 @@ export type PartitionCell = { topic: string; partition: number; leader: number; 
 export type Health = {
   status: HealthStatus;
   updatedAt: number;
+  sampleEveryMs: number;
   error?: string;
   brokers: number;
   expectedBrokers: number;
@@ -147,6 +150,8 @@ export const onUnauthorized = (fn: () => void) => {
 
 export const requestHeaders = { "X-Kaboard-Request": "1" };
 
+export const errorText = (error: unknown) => String(error).replace(/^(invalid request|conflict|not found|busy): /, "");
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
@@ -156,7 +161,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (!res.ok) {
     const data = await res.json().catch(() => ({ error: res.statusText }));
     if (res.status === 401 && !path.startsWith("/auth/")) unauthorized();
-    throw new ApiError(res.status, String(data.error ?? res.statusText).replace(/^(invalid request|conflict|not found): /, ""));
+    throw new ApiError(res.status, errorText(data.error ?? res.statusText));
   }
   return res.status === 204 ? (undefined as T) : res.json();
 }
@@ -193,7 +198,7 @@ export const api = {
   topics: (cluster: string) => request<TopicSummary[]>("GET", `${c(cluster)}/topics`),
   topic: (cluster: string, topic: string) => request<Topic>("GET", t(cluster, topic)),
   createTopic: (cluster: string, body: { name: string; partitions: number; replication: number }) =>
-    request<Topic>("POST", `${c(cluster)}/topics`, body),
+    request<TopicSummary>("POST", `${c(cluster)}/topics`, body),
   deleteTopic: (cluster: string, topic: string) => request<void>("DELETE", t(cluster, topic)),
   setPartitions: (cluster: string, topic: string, partitions: number) => request<void>("PUT", `${t(cluster, topic)}/partitions`, { partitions }),
   throughput: (cluster: string, topic: string) => request<HealthPoint[]>("GET", `${t(cluster, topic)}/throughput`),
@@ -228,3 +233,20 @@ export const replayRecord = (m: Message): ProduceRecord => ({
 });
 
 const encodingOf = (p: Payload) => (p.raw ? "base64" : p.format === "hex" || p.format === "base64" ? p.format : "string");
+
+export const queries = {
+  auth: () => queryOptions({ queryKey: ["auth"], queryFn: api.authState, staleTime: Infinity, retry: false }),
+  clusters: () => queryOptions({ queryKey: ["clusters"], queryFn: api.clusters, staleTime: Infinity }),
+  formats: () => queryOptions({ queryKey: ["formats"], queryFn: api.formats, staleTime: Infinity }),
+  users: () => queryOptions({ queryKey: ["users"], queryFn: api.users }),
+  audit: (query: string) => queryOptions({ queryKey: ["audit", query], queryFn: () => api.audit(query) }),
+  overview: (cluster: string) => queryOptions({ queryKey: ["overview", cluster], queryFn: () => api.overview(cluster) }),
+  disks: (cluster: string) => queryOptions({ queryKey: ["disks", cluster], queryFn: () => api.disks(cluster) }),
+  health: (cluster: string) => queryOptions({ queryKey: ["health", cluster], queryFn: () => api.health(cluster) }),
+  topics: (cluster: string) => queryOptions({ queryKey: ["topics", cluster], queryFn: () => api.topics(cluster) }),
+  topic: (cluster: string, topic: string) => queryOptions({ queryKey: ["topic", cluster, topic], queryFn: () => api.topic(cluster, topic) }),
+  throughput: (cluster: string, topic: string) => queryOptions({ queryKey: ["throughput", cluster, topic], queryFn: () => api.throughput(cluster, topic) }),
+  groups: (cluster: string) => queryOptions({ queryKey: ["groups", cluster], queryFn: () => api.groups(cluster) }),
+  group: (cluster: string, group: string) => queryOptions({ queryKey: ["group", cluster, group], queryFn: () => api.group(cluster, group) }),
+  principals: (cluster: string) => queryOptions({ queryKey: ["principals", cluster], queryFn: () => api.principals(cluster) }),
+};

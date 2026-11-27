@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
-import { api, type ClusterConfig, type Sasl, type SchemaRegistry, type Tls } from "../api";
+import { api, type ClusterConfig, type Sasl, type SchemaRegistry, type Tls, queries } from "../api";
 import { useConfirm } from "../components/Modal";
 import { options, Select } from "../components/Select";
 import { toast } from "../components/Toast";
@@ -41,7 +41,7 @@ const toConfig = (f: Form): ClusterConfig => ({
 
 export function ClusterForm() {
   const name = useParams().name;
-  const q = useQuery({ queryKey: ["clusters"], queryFn: api.clusters, staleTime: Infinity });
+  const q = useQuery(queries.clusters());
 
   if (!name) return <Editor initial={emptyForm} />;
   return (
@@ -71,8 +71,8 @@ function Editor({ original, initial }: { original?: string; initial: Form }) {
     mutationFn: () => (original !== undefined ? api.updateCluster(original, toConfig(form)) : api.createCluster(toConfig(form))),
     meta: { error: "Could not save cluster" },
     onSuccess: (saved) => {
-      client.invalidateQueries({ queryKey: ["clusters"] });
-      client.removeQueries({ queryKey: ["overview", original] });
+      client.invalidateQueries({ queryKey: queries.clusters().queryKey });
+      if (original !== undefined) client.removeQueries({ queryKey: queries.overview(original).queryKey });
       toast.success(editing ? "Cluster updated" : "Cluster added", saved.name);
       navigate(`/c/${encodeURIComponent(saved.name)}/topics`);
     },
@@ -81,7 +81,7 @@ function Editor({ original, initial }: { original?: string; initial: Form }) {
     mutationFn: () => api.deleteCluster(original!),
     meta: { error: "Could not remove cluster" },
     onSuccess: () => {
-      client.invalidateQueries({ queryKey: ["clusters"] });
+      client.invalidateQueries({ queryKey: queries.clusters().queryKey });
       toast.success("Cluster removed", original);
       navigate("/clusters");
     },

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"kaboard/internal/filter"
+	"kaboard/internal/model"
 	"kaboard/internal/schema"
 	"kaboard/internal/serde"
 )
@@ -28,6 +30,8 @@ const (
 	minFetchBytes    = 256 << 10
 	maxFetchBytes    = 4 << 20
 	progressInterval = 250 * time.Millisecond
+
+	maxConcurrentScans = 2
 )
 
 type BrowseRequest struct {
@@ -43,37 +47,9 @@ type BrowseRequest struct {
 	Filter      *filter.Filter
 }
 
-type Header struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-}
-
-type Message struct {
-	Partition int32         `json:"partition"`
-	Offset    int64         `json:"offset"`
-	Timestamp int64         `json:"timestamp"`
-	Key       serde.Payload `json:"key"`
-	Value     serde.Payload `json:"value"`
-	Headers   []Header      `json:"headers"`
-}
-
-type PartitionProgress struct {
-	Partition int32 `json:"partition"`
-	From      int64 `json:"from"`
-	To        int64 `json:"to"`
-	Current   int64 `json:"current"`
-	Done      bool  `json:"done"`
-}
-
-type Progress struct {
-	Scanned    int64               `json:"scanned"`
-	Matched    int                 `json:"matched"`
-	Partitions []PartitionProgress `json:"partitions"`
-}
-
 type Sink interface {
-	Message(Message) error
-	Progress(Progress) error
+	Message(model.Message) error
+	Progress(model.Progress) error
 	Flush() error
 }
 
@@ -83,12 +59,24 @@ type browser struct {
 	req      BrowseRequest
 	sink     Sink
 	client   *kgo.Client
-	spans    map[int32]*PartitionProgress
+	spans    map[int32]*model.PartitionProgress
 	scanned  int64
 	matched  int
-	buffer   []Message
+	buffer   []model.Message
 	stopped  bool
 	reported time.Time
+}
+
+func (c *Cluster) ReserveScan(req BrowseRequest) (release func(), err error) {
+	if req.Filter == nil || req.Mode == ModeTail {
+		return func() {}, nil
+	}
+	select {
+	case c.scans <- struct{}{}:
+		return func() { <-c.scans }, nil
+	default:
+		return nil, fmt.Errorf("%w: %d filtered scans are already running on this cluster, try again shortly", ErrBusy, maxConcurrentScans)
+	}
 }
 
 func (c *Cluster) Browse(ctx context.Context, req BrowseRequest, sink Sink) error {
@@ -119,7 +107,7 @@ func (c *Cluster) Browse(ctx context.Context, req BrowseRequest, sink Sink) erro
 	return b.run(ctx)
 }
 
-func (c *Cluster) spans(ctx context.Context, req BrowseRequest) (map[int32]*PartitionProgress, error) {
+func (c *Cluster) spans(ctx context.Context, req BrowseRequest) (map[int32]*model.PartitionProgress, error) {
 	starts, ends, err := c.watermarks(ctx, req.Topic)
 	if err != nil {
 		return nil, err
@@ -137,14 +125,14 @@ func (c *Cluster) spans(ctx context.Context, req BrowseRequest) (map[int32]*Part
 	if len(req.Partitions) > 0 {
 		selected = len(req.Partitions)
 	}
-	spans := map[int32]*PartitionProgress{}
+	spans := map[int32]*model.PartitionProgress{}
 	for p, end := range ends[req.Topic] {
 		if len(req.Partitions) > 0 && !slices.Contains(req.Partitions, p) {
 			continue
 		}
 		start, _ := starts.Lookup(req.Topic, p)
 		lo, hi := start.Offset, end.Offset
-		s := &PartitionProgress{Partition: p, To: hi}
+		s := &model.PartitionProgress{Partition: p, To: hi}
 		switch req.Mode {
 		case ModeOldest:
 			s.From = lo
@@ -246,7 +234,7 @@ func (b *browser) consume(ctx context.Context, r *kgo.Record) error {
 	return nil
 }
 
-func fetchBytes(req BrowseRequest, spans map[int32]*PartitionProgress) int32 {
+func fetchBytes(req BrowseRequest, spans map[int32]*model.PartitionProgress) int32 {
 	need := int64(req.Limit)
 	if req.Mode == ModeNewest {
 		for _, s := range spans {
@@ -256,7 +244,7 @@ func fetchBytes(req BrowseRequest, spans map[int32]*PartitionProgress) int32 {
 	return int32(clamp(need*bytesPerRecord, minFetchBytes, maxFetchBytes))
 }
 
-func (b *browser) done(s *PartitionProgress) {
+func (b *browser) done(s *model.PartitionProgress) {
 	s.Done = true
 	b.client.PauseFetchPartitions(map[string][]int32{b.req.Topic: {s.Partition}})
 }
@@ -274,7 +262,7 @@ func (b *browser) finished() bool {
 }
 
 func (b *browser) trim() {
-	slices.SortFunc(b.buffer, func(x, y Message) int {
+	slices.SortFunc(b.buffer, func(x, y model.Message) int {
 		return cmp.Or(cmp.Compare(y.Timestamp, x.Timestamp), cmp.Compare(x.Partition, y.Partition), cmp.Compare(y.Offset, x.Offset))
 	})
 	b.buffer = b.buffer[:min(len(b.buffer), b.req.Limit)]
@@ -300,21 +288,21 @@ func (b *browser) report() error {
 	return b.sink.Flush()
 }
 
-func (b *browser) progress() Progress {
-	p := Progress{Scanned: b.scanned, Matched: b.matched, Partitions: make([]PartitionProgress, 0, len(b.spans))}
+func (b *browser) progress() model.Progress {
+	p := model.Progress{Scanned: b.scanned, Matched: b.matched, Partitions: make([]model.PartitionProgress, 0, len(b.spans))}
 	for _, s := range b.spans {
 		p.Partitions = append(p.Partitions, *s)
 	}
-	slices.SortFunc(p.Partitions, func(x, y PartitionProgress) int { return cmp.Compare(x.Partition, y.Partition) })
+	slices.SortFunc(p.Partitions, func(x, y model.PartitionProgress) int { return cmp.Compare(x.Partition, y.Partition) })
 	return p
 }
 
-func (b *browser) decode(r *kgo.Record) Message {
-	headers := make([]Header, len(r.Headers))
+func (b *browser) decode(r *kgo.Record) model.Message {
+	headers := make([]model.Header, len(r.Headers))
 	for i, h := range r.Headers {
-		headers[i] = Header{Key: h.Key, Value: serde.Decode(h.Value, serde.String).Text}
+		headers[i] = model.Header{Key: h.Key, Value: serde.Decode(h.Value, serde.String).Text}
 	}
-	return Message{
+	return model.Message{
 		Partition: r.Partition,
 		Offset:    r.Offset,
 		Timestamp: r.Timestamp.UnixMilli(),
@@ -324,7 +312,7 @@ func (b *browser) decode(r *kgo.Record) Message {
 	}
 }
 
-func (b *browser) payload(data []byte, format string) serde.Payload {
+func (b *browser) payload(data []byte, format string) model.Payload {
 	if b.schemas != nil && (format == "" || format == serde.Auto || format == serde.Registry) {
 		if p, ok := b.schemas.Decode(b.ctx, data); ok {
 			return p
@@ -336,13 +324,13 @@ func (b *browser) payload(data []byte, format string) serde.Payload {
 	return serde.Decode(data, format)
 }
 
-func record(m Message) filter.Record {
+func record(m model.Message) filter.Record {
 	headers := make(map[string]string, len(m.Headers))
 	for _, h := range m.Headers {
 		headers[h.Key] = h.Value
 	}
 	return filter.Record{
-		Key: m.Key.Value(), Value: m.Value.Value(), Raw: m.Value.Text, Headers: headers,
+		Key: serde.Value(m.Key), Value: serde.Value(m.Value), Raw: m.Value.Text, Headers: headers,
 		Partition: m.Partition, Offset: m.Offset, Timestamp: m.Timestamp, Size: m.Value.Size,
 	}
 }

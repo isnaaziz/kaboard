@@ -4,24 +4,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
-)
 
-type User struct {
-	Username          string            `json:"username"`
-	PasswordHash      string            `json:"passwordHash"`
-	Role              string            `json:"role"`
-	Clusters          map[string]string `json:"clusters,omitempty"`
-	Disabled          bool              `json:"disabled"`
-	CreatedAt         time.Time         `json:"createdAt"`
-	UpdatedAt         time.Time         `json:"updatedAt"`
-	PasswordChangedAt time.Time         `json:"passwordChangedAt"`
-}
+	"kaboard/internal/model"
+)
 
 type Users struct {
 	mu    sync.Mutex
 	path  string
-	users []User
+	users []model.User
 }
 
 func OpenUsers(path string) (*Users, error) {
@@ -29,22 +19,22 @@ func OpenUsers(path string) (*Users, error) {
 	return u, readJSON(path, &u.users)
 }
 
-func (u *Users) All() []User {
+func (u *Users) All() []model.User {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return append([]User{}, u.users...)
+	return append([]model.User{}, u.users...)
 }
 
-func (u *Users) Get(name string) (User, bool) {
+func (u *Users) Get(name string) (model.User, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if i := u.index(name); i >= 0 {
 		return u.users[i], true
 	}
-	return User{}, false
+	return model.User{}, false
 }
 
-func (u *Users) Update(fn func([]User) ([]User, error)) error {
+func (u *Users) Update(fn func([]model.User) ([]model.User, error)) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	next, err := fn(slices.Clone(u.users))
@@ -59,5 +49,5 @@ func (u *Users) Update(fn func([]User) ([]User, error)) error {
 }
 
 func (u *Users) index(name string) int {
-	return slices.IndexFunc(u.users, func(x User) bool { return strings.EqualFold(x.Username, name) })
+	return slices.IndexFunc(u.users, func(x model.User) bool { return strings.EqualFold(x.Username, name) })
 }

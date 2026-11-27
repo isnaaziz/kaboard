@@ -1,27 +1,28 @@
 @import "tailwindcss";
 
 @font-face {
-  font-family: 'Satoshi';
-  src: url('./assets/fonts/Satoshi-Variable.ttf') format('truetype');
-  font-weight: 300 900;
+  font-family: "Geist";
+  src: url("./assets/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
   font-style: normal;
   font-display: swap;
 }
 
-
 @theme {
-  --font-sans: "Satoshi", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Satoshi", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist", ui-sans-serif, system-ui, sans-serif;
 
   --animate-toast-in: toast-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-modal-in: modal-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-pop-in: pop-in 120ms ease-out;
   --animate-fade-in: fade-in 150ms ease-out;
+  --animate-heartbeat: heartbeat 1.6s ease-in-out infinite;
+  --animate-ripple: ripple 1.6s ease-out infinite;
 
   @keyframes toast-in {
     from {
       opacity: 0;
-      transform: translateY(8px) scale(0.98);
+      transform: translateY(-8px) scale(0.98);
     }
   }
 
@@ -44,6 +45,33 @@
       opacity: 0;
     }
   }
+
+  @keyframes heartbeat {
+    0%,
+    28%,
+    70%,
+    100% {
+      transform: scale(1);
+    }
+    14% {
+      transform: scale(1.14);
+    }
+    42% {
+      transform: scale(1.08);
+    }
+  }
+
+  @keyframes ripple {
+    0% {
+      transform: scale(1);
+      opacity: 0.55;
+    }
+    70%,
+    100% {
+      transform: scale(1.9);
+      opacity: 0;
+    }
+  }
 }
 
 :root {
@@ -51,6 +79,22 @@
   --series-produced: #3987e5;
   --series-consumed: #d95926;
   --series-lag: #199e70;
+
+  --color-zinc-50: oklch(95% 0.004 265);
+  --color-zinc-100: oklch(91% 0.006 265);
+  --color-zinc-200: oklch(85% 0.008 265);
+  --color-zinc-300: oklch(78% 0.01 265);
+  --color-zinc-400: oklch(68% 0.012 265);
+  --color-zinc-500: oklch(57% 0.013 265);
+  --color-zinc-600: oklch(46% 0.014 265);
+  --color-zinc-700: oklch(35% 0.014 265);
+  --color-zinc-800: oklch(28% 0.013 265);
+  --color-zinc-900: oklch(22.5% 0.012 265);
+  --color-zinc-950: oklch(18.5% 0.011 265);
+
+  --color-indigo-200: oklch(85% 0.07 277);
+  --color-indigo-300: oklch(78% 0.1 277);
+  --color-indigo-400: oklch(71% 0.13 277);
 }
 
 :root[data-theme="light"] {

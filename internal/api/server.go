@@ -19,7 +19,10 @@ import (
 	"kaboard/internal/audit"
 	"kaboard/internal/auth"
 	"kaboard/internal/kafka"
+	"kaboard/internal/model"
 )
+
+var compressible = []string{"application/json", "text/html", "text/css", "text/javascript", "application/javascript", "image/svg+xml"}
 
 const (
 	adminTimeout = 15 * time.Second
@@ -50,7 +53,7 @@ func New(o Options) http.Handler {
 	if o.TrustProxy {
 		r.Use(middleware.RealIP)
 	}
-	r.Use(middleware.Recoverer, securityHeaders)
+	r.Use(middleware.Recoverer, securityHeaders, middleware.Compress(5, compressible...))
 	r.Route("/api", func(r chi.Router) {
 		r.Use(s.logRequests, csrf)
 		r.Get("/auth/state", s.authState)
@@ -86,16 +89,16 @@ func New(o Options) http.Handler {
 					r.Get("/topics/{topic}/throughput", s.do(http.StatusOK, throughput))
 					r.Get("/groups", s.do(http.StatusOK, groups))
 					r.Get("/groups/{group}", s.do(http.StatusOK, group))
-					r.With(requireRole(auth.RoleOperator)).Post("/topics", s.do(http.StatusCreated, createTopic))
-					r.With(requireRole(auth.RoleOperator)).Patch("/topics/{topic}/configs", s.do(http.StatusNoContent, alterConfigs))
-					r.With(requireRole(auth.RoleOperator)).Post("/topics/{topic}/messages", s.do(http.StatusCreated, produce))
-					r.With(requireRole(auth.RoleOperator)).Post("/groups/{group}/reset", s.do(http.StatusNoContent, resetOffsets))
-					r.With(requireRole(auth.RoleAdmin)).Delete("/topics/{topic}", s.do(http.StatusNoContent, deleteTopic))
-					r.With(requireRole(auth.RoleAdmin)).Delete("/topics/{topic}/messages", s.do(http.StatusOK, purgeTopic))
-					r.With(requireRole(auth.RoleAdmin)).Put("/topics/{topic}/partitions", s.do(http.StatusNoContent, setPartitions))
-					r.With(requireRole(auth.RoleAdmin)).Delete("/groups/{group}", s.do(http.StatusNoContent, deleteGroup))
+					r.With(requireRole(model.RoleOperator)).Post("/topics", s.do(http.StatusCreated, createTopic))
+					r.With(requireRole(model.RoleOperator)).Patch("/topics/{topic}/configs", s.do(http.StatusNoContent, alterConfigs))
+					r.With(requireRole(model.RoleOperator)).Post("/topics/{topic}/messages", s.do(http.StatusCreated, produce))
+					r.With(requireRole(model.RoleOperator)).Post("/groups/{group}/reset", s.do(http.StatusNoContent, resetOffsets))
+					r.With(requireRole(model.RoleAdmin)).Delete("/topics/{topic}", s.do(http.StatusNoContent, deleteTopic))
+					r.With(requireRole(model.RoleAdmin)).Delete("/topics/{topic}/messages", s.do(http.StatusOK, purgeTopic))
+					r.With(requireRole(model.RoleAdmin)).Put("/topics/{topic}/partitions", s.do(http.StatusNoContent, setPartitions))
+					r.With(requireRole(model.RoleAdmin)).Delete("/groups/{group}", s.do(http.StatusNoContent, deleteGroup))
 					r.Route("/principals", func(r chi.Router) {
-						r.Use(requireRole(auth.RoleAdmin))
+						r.Use(requireRole(model.RoleAdmin))
 						r.Get("/", s.do(http.StatusOK, principals))
 						r.Put("/{principal}", s.do(http.StatusNoContent, setCredential))
 						r.Delete("/{principal}", s.do(http.StatusNoContent, deletePrincipal))
@@ -147,6 +150,9 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, kafka.ErrConflict), errors.Is(err, auth.ErrConflict):
 		status = http.StatusConflict
+	case errors.Is(err, kafka.ErrBusy):
+		status = http.StatusTooManyRequests
+		w.Header().Set("Retry-After", "5")
 	case errors.Is(err, context.DeadlineExceeded):
 		status = http.StatusGatewayTimeout
 	case errors.As(err, &ke):

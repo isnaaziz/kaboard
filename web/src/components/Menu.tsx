@@ -1,20 +1,17 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Icon, type IconName } from "./Icon";
 import { usePopover } from "./popover";
 import { cx } from "./ui";
 
-export type MenuItem = { label: ReactNode; onSelect: () => void; danger?: boolean; disabled?: boolean } | "divider";
+export type MenuItem = { label: ReactNode; onSelect: () => void; icon?: IconName; danger?: boolean; disabled?: boolean } | "divider";
 
-type Props = { items: MenuItem[]; label?: string; placement?: "auto" | "top"; children?: ReactNode };
+type Props = { items: MenuItem[]; label?: string; placement?: "auto" | "top"; header?: ReactNode; children?: ReactNode };
 
-export function Menu({ items, label = "Actions", placement = "auto", children }: Props) {
+export function Menu({ items, label = "Actions", placement = "auto", header, children }: Props) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const { anchor, panel, style } = usePopover<HTMLButtonElement, HTMLDivElement>(open, close, {
-    align: children ? "left" : "right",
-    placement,
-    matchWidth: !!children,
-  });
+  const { anchor, panel, style } = usePopover<HTMLButtonElement, HTMLDivElement>(open, close, { align: "right", placement });
 
   return (
     <>
@@ -26,9 +23,9 @@ export function Menu({ items, label = "Actions", placement = "auto", children }:
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className={cx(
-          "cursor-pointer rounded-md text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100",
-          children ? "flex w-full items-center gap-2.5 p-2 text-left" : "grid size-8 place-items-center",
-          open && "bg-zinc-800 text-zinc-100",
+          "cursor-pointer text-zinc-400 transition hover:text-zinc-100",
+          children ? "flex rounded-full p-0.5 ring-2 ring-transparent hover:ring-zinc-700" : "grid size-8 place-items-center rounded-lg hover:bg-zinc-800",
+          open && (children ? "ring-indigo-500/50!" : "bg-zinc-800 text-zinc-100"),
         )}
       >
         {children ?? (
@@ -45,11 +42,12 @@ export function Menu({ items, label = "Actions", placement = "auto", children }:
             ref={panel}
             role="menu"
             style={style}
-            className="animate-pop-in z-[95] min-w-44 rounded-lg border border-zinc-700 bg-zinc-900 p-1 shadow-xl shadow-black/20"
+            className="animate-pop-in z-[95] min-w-52 rounded-xl border border-zinc-800 bg-zinc-900/95 p-1.5 text-sm shadow-2xl shadow-black/30 backdrop-blur"
           >
+            {header && <div className="mb-1 border-b border-zinc-800 px-2.5 pt-1.5 pb-2.5">{header}</div>}
             {items.map((item, i) =>
               item === "divider" ? (
-                <div key={i} className="my-1 h-px bg-zinc-800" />
+                <div key={i} className="mx-1 my-1 h-px bg-zinc-800" />
               ) : (
                 <button
                   key={i}
@@ -61,10 +59,11 @@ export function Menu({ items, label = "Actions", placement = "auto", children }:
                     item.onSelect();
                   }}
                   className={cx(
-                    "flex w-full cursor-pointer items-center rounded-md px-2.5 py-1.5 text-left whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-40",
-                    item.danger ? "text-rose-400 hover:bg-rose-500/10" : "text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50",
+                    "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left whitespace-nowrap transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40",
+                    item.danger ? "text-rose-400" : "text-zinc-300 hover:text-zinc-50",
                   )}
                 >
+                  {item.icon && <Icon name={item.icon} className="size-4 opacity-70" />}
                   {item.label}
                 </button>
               ),

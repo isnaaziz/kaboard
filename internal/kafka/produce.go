@@ -6,24 +6,11 @@ import (
 
 	"github.com/twmb/franz-go/pkg/kgo"
 
+	"kaboard/internal/model"
 	"kaboard/internal/serde"
 )
 
-type ProduceRecord struct {
-	Key           *string  `json:"key"`
-	Value         *string  `json:"value"`
-	KeyEncoding   string   `json:"keyEncoding"`
-	ValueEncoding string   `json:"valueEncoding"`
-	Headers       []Header `json:"headers"`
-	Partition     *int32   `json:"partition"`
-}
-
-type Produced struct {
-	Partition int32 `json:"partition"`
-	Offset    int64 `json:"offset"`
-}
-
-func (c *Cluster) Produce(ctx context.Context, topic string, recs []ProduceRecord) ([]Produced, error) {
+func (c *Cluster) Produce(ctx context.Context, topic string, recs []model.ProduceRecord) ([]model.Produced, error) {
 	if len(recs) == 0 {
 		return nil, fmt.Errorf("%w: no records", ErrInvalid)
 	}
@@ -39,7 +26,7 @@ func (c *Cluster) Produce(ctx context.Context, topic string, recs []ProduceRecor
 	partitioner := kgo.StickyKeyPartitioner(nil).ForTopic(topic)
 	krecs := make([]*kgo.Record, len(recs))
 	for i, pr := range recs {
-		r, err := pr.record(topic)
+		r, err := toRecord(topic, pr)
 		if err != nil {
 			return nil, fmt.Errorf("%w: record %d: %v", ErrInvalid, i, err)
 		}
@@ -57,14 +44,14 @@ func (c *Cluster) Produce(ctx context.Context, topic string, recs []ProduceRecor
 	if err := results.FirstErr(); err != nil {
 		return nil, err
 	}
-	out := make([]Produced, len(results))
+	out := make([]model.Produced, len(results))
 	for i, res := range results {
-		out[i] = Produced{Partition: res.Record.Partition, Offset: res.Record.Offset}
+		out[i] = model.Produced{Partition: res.Record.Partition, Offset: res.Record.Offset}
 	}
 	return out, nil
 }
 
-func (pr ProduceRecord) record(topic string) (*kgo.Record, error) {
+func toRecord(topic string, pr model.ProduceRecord) (*kgo.Record, error) {
 	key, err := serde.Encode(pr.Key, pr.KeyEncoding)
 	if err != nil {
 		return nil, err

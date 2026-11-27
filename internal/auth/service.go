@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"kaboard/internal/model"
 	"kaboard/internal/store"
 )
 
@@ -34,23 +35,6 @@ const (
 
 var validUsername = regexp.MustCompile(`^[A-Za-z0-9._@+-]{3,64}$`)
 
-type UserView struct {
-	Username  string          `json:"username"`
-	Role      Role            `json:"role"`
-	Clusters  map[string]Role `json:"clusters"`
-	Disabled  bool            `json:"disabled"`
-	CreatedAt time.Time       `json:"createdAt"`
-	UpdatedAt time.Time       `json:"updatedAt"`
-}
-
-type UserInput struct {
-	Username string          `json:"username"`
-	Password string          `json:"password"`
-	Role     Role            `json:"role"`
-	Clusters map[string]Role `json:"clusters"`
-	Disabled bool            `json:"disabled"`
-}
-
 type Service struct {
 	users    *store.Users
 	sessions *sessions
@@ -66,23 +50,23 @@ func (s *Service) SetupRequired() bool {
 	return len(s.users.All()) == 0
 }
 
-func (s *Service) Setup(username, password string) (string, Principal, error) {
+func (s *Service) Setup(username, password string) (string, model.Principal, error) {
 	s.setupMu.Lock()
 	defer s.setupMu.Unlock()
 	if !s.SetupRequired() {
-		return "", Principal{}, fmt.Errorf("%w: setup already completed", ErrConflict)
+		return "", model.Principal{}, fmt.Errorf("%w: setup already completed", ErrConflict)
 	}
-	if _, err := s.Create(UserInput{Username: username, Password: password, Role: RoleAdmin}); err != nil {
-		return "", Principal{}, err
+	if _, err := s.Create(model.UserInput{Username: username, Password: password, Role: model.RoleAdmin}); err != nil {
+		return "", model.Principal{}, err
 	}
 	return s.startSession(username)
 }
 
-func (s *Service) Login(username, password, ip string) (string, Principal, error) {
+func (s *Service) Login(username, password, ip string) (string, model.Principal, error) {
 	userKey := "user|" + strings.ToLower(username) + "|" + ip
 	ipKey := "ip|" + ip
 	if wait := s.limiter.locked(userKey, ipKey); wait > 0 {
-		return "", Principal{}, LockedError{RetryAfter: wait}
+		return "", model.Principal{}, LockedError{RetryAfter: wait}
 	}
 	u, ok := s.users.Get(username)
 	hash := dummyHash
@@ -92,24 +76,24 @@ func (s *Service) Login(username, password, ip string) (string, Principal, error
 	if !verifyPassword(hash, password) || !ok || u.Disabled {
 		s.limiter.fail(maxFailures, userKey)
 		s.limiter.fail(ipFailures, ipKey)
-		return "", Principal{}, ErrCredentials
+		return "", model.Principal{}, ErrCredentials
 	}
 	s.limiter.reset(userKey)
 	return s.startSession(u.Username)
 }
 
-func (s *Service) Authenticate(token string) (Principal, bool) {
+func (s *Service) Authenticate(token string) (model.Principal, bool) {
 	if token == "" {
-		return Principal{}, false
+		return model.Principal{}, false
 	}
 	name, ok := s.sessions.touch(token)
 	if !ok {
-		return Principal{}, false
+		return model.Principal{}, false
 	}
 	u, ok := s.users.Get(name)
 	if !ok || u.Disabled {
 		s.sessions.revoke(token)
-		return Principal{}, false
+		return model.Principal{}, false
 	}
 	return principal(u), true
 }
@@ -130,7 +114,7 @@ func (s *Service) ChangePassword(username, current, next, keepToken string) erro
 	if err != nil {
 		return err
 	}
-	err = s.users.Update(func(all []store.User) ([]store.User, error) {
+	err = s.users.Update(func(all []model.User) ([]model.User, error) {
 		i := index(all, username)
 		if i < 0 {
 			return nil, ErrNotFound
@@ -145,38 +129,38 @@ func (s *Service) ChangePassword(username, current, next, keepToken string) erro
 	return err
 }
 
-func (s *Service) List() []UserView {
+func (s *Service) List() []model.UserView {
 	all := s.users.All()
-	out := make([]UserView, len(all))
+	out := make([]model.UserView, len(all))
 	for i, u := range all {
 		out[i] = view(u)
 	}
-	slices.SortFunc(out, func(a, b UserView) int {
+	slices.SortFunc(out, func(a, b model.UserView) int {
 		return strings.Compare(strings.ToLower(a.Username), strings.ToLower(b.Username))
 	})
 	return out
 }
 
-func (s *Service) Create(in UserInput) (UserView, error) {
+func (s *Service) Create(in model.UserInput) (model.UserView, error) {
 	if !validUsername.MatchString(in.Username) {
-		return UserView{}, fmt.Errorf("%w: username must be 3-64 characters: letters, digits or . _ - @ + (an email address works)", ErrInvalid)
+		return model.UserView{}, fmt.Errorf("%w: username must be 3-64 characters: letters, digits or . _ - @ + (an email address works)", ErrInvalid)
 	}
 	if err := checkPassword(in.Password); err != nil {
-		return UserView{}, err
+		return model.UserView{}, err
 	}
 	if err := checkRoles(in); err != nil {
-		return UserView{}, err
+		return model.UserView{}, err
 	}
 	hash, err := hashPassword(in.Password)
 	if err != nil {
-		return UserView{}, err
+		return model.UserView{}, err
 	}
 	now := time.Now()
-	u := store.User{
+	u := model.User{
 		Username: in.Username, PasswordHash: hash, Role: string(in.Role), Clusters: toStrings(in.Clusters),
 		Disabled: in.Disabled, CreatedAt: now, UpdatedAt: now, PasswordChangedAt: now,
 	}
-	err = s.users.Update(func(all []store.User) ([]store.User, error) {
+	err = s.users.Update(func(all []model.User) ([]model.User, error) {
 		if index(all, in.Username) >= 0 {
 			return nil, fmt.Errorf("%w: user %q already exists", ErrConflict, in.Username)
 		}
@@ -185,26 +169,26 @@ func (s *Service) Create(in UserInput) (UserView, error) {
 	return view(u), err
 }
 
-func (s *Service) Update(username string, in UserInput, actor string) (UserView, error) {
+func (s *Service) Update(username string, in model.UserInput, actor string) (model.UserView, error) {
 	if err := checkRoles(in); err != nil {
-		return UserView{}, err
+		return model.UserView{}, err
 	}
 	var hash string
 	if in.Password != "" {
 		if err := checkPassword(in.Password); err != nil {
-			return UserView{}, err
+			return model.UserView{}, err
 		}
 		h, err := hashPassword(in.Password)
 		if err != nil {
-			return UserView{}, err
+			return model.UserView{}, err
 		}
 		hash = h
 	}
-	if strings.EqualFold(username, actor) && (in.Disabled || in.Role != RoleAdmin) {
-		return UserView{}, fmt.Errorf("%w: you cannot demote or disable your own account", ErrConflict)
+	if strings.EqualFold(username, actor) && (in.Disabled || in.Role != model.RoleAdmin) {
+		return model.UserView{}, fmt.Errorf("%w: you cannot demote or disable your own account", ErrConflict)
 	}
-	var updated store.User
-	err := s.users.Update(func(all []store.User) ([]store.User, error) {
+	var updated model.User
+	err := s.users.Update(func(all []model.User) ([]model.User, error) {
 		i := index(all, username)
 		if i < 0 {
 			return nil, fmt.Errorf("%w: user %q", ErrNotFound, username)
@@ -218,7 +202,7 @@ func (s *Service) Update(username string, in UserInput, actor string) (UserView,
 		return all, requireAdmin(all)
 	})
 	if err != nil {
-		return UserView{}, err
+		return model.UserView{}, err
 	}
 	if hash != "" || in.Disabled {
 		s.sessions.revokeUser(username, "")
@@ -230,7 +214,7 @@ func (s *Service) Delete(username, actor string) error {
 	if strings.EqualFold(username, actor) {
 		return fmt.Errorf("%w: you cannot delete your own account", ErrConflict)
 	}
-	err := s.users.Update(func(all []store.User) ([]store.User, error) {
+	err := s.users.Update(func(all []model.User) ([]model.User, error) {
 		i := index(all, username)
 		if i < 0 {
 			return nil, fmt.Errorf("%w: user %q", ErrNotFound, username)
@@ -244,10 +228,10 @@ func (s *Service) Delete(username, actor string) error {
 	return err
 }
 
-func (s *Service) startSession(username string) (string, Principal, error) {
+func (s *Service) startSession(username string) (string, model.Principal, error) {
 	u, ok := s.users.Get(username)
 	if !ok {
-		return "", Principal{}, ErrNotFound
+		return "", model.Principal{}, ErrNotFound
 	}
 	token, err := s.sessions.create(u.Username)
 	return token, principal(u), err
@@ -260,48 +244,48 @@ func checkPassword(p string) error {
 	return nil
 }
 
-func checkRoles(in UserInput) error {
-	if !in.Role.valid() || in.Role == RoleNone {
+func checkRoles(in model.UserInput) error {
+	if !in.Role.Valid() || in.Role == model.RoleNone {
 		return fmt.Errorf("%w: role must be viewer, operator or admin", ErrInvalid)
 	}
 	for cluster, r := range in.Clusters {
-		if !r.valid() {
+		if !r.Valid() {
 			return fmt.Errorf("%w: invalid role %q for cluster %q", ErrInvalid, r, cluster)
 		}
 	}
 	return nil
 }
 
-func requireAdmin(all []store.User) error {
+func requireAdmin(all []model.User) error {
 	for _, u := range all {
-		if u.Role == string(RoleAdmin) && !u.Disabled {
+		if u.Role == string(model.RoleAdmin) && !u.Disabled {
 			return nil
 		}
 	}
 	return fmt.Errorf("%w: at least one active admin is required", ErrConflict)
 }
 
-func index(all []store.User, name string) int {
-	return slices.IndexFunc(all, func(u store.User) bool { return strings.EqualFold(u.Username, name) })
+func index(all []model.User, name string) int {
+	return slices.IndexFunc(all, func(u model.User) bool { return strings.EqualFold(u.Username, name) })
 }
 
-func principal(u store.User) Principal {
-	return Principal{Username: u.Username, Role: Role(u.Role), Clusters: toRoles(u.Clusters)}
+func principal(u model.User) model.Principal {
+	return model.Principal{Username: u.Username, Role: model.Role(u.Role), Clusters: toRoles(u.Clusters)}
 }
 
-func view(u store.User) UserView {
-	return UserView{Username: u.Username, Role: Role(u.Role), Clusters: toRoles(u.Clusters), Disabled: u.Disabled, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt}
+func view(u model.User) model.UserView {
+	return model.UserView{Username: u.Username, Role: model.Role(u.Role), Clusters: toRoles(u.Clusters), Disabled: u.Disabled, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt}
 }
 
-func toRoles(m map[string]string) map[string]Role {
-	out := make(map[string]Role, len(m))
+func toRoles(m map[string]string) map[string]model.Role {
+	out := make(map[string]model.Role, len(m))
 	for k, v := range m {
-		out[k] = Role(v)
+		out[k] = model.Role(v)
 	}
 	return out
 }
 
-func toStrings(m map[string]Role) map[string]string {
+func toStrings(m map[string]model.Role) map[string]string {
 	if len(m) == 0 {
 		return nil
 	}

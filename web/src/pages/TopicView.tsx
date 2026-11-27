@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { api, type ConfigEntry, type ProduceRecord, type Topic } from "../api";
+import { api, type ConfigEntry, type ProduceRecord, type Topic, queries } from "../api";
 import { LineChart } from "../components/LineChart";
 import { MessageBrowser } from "../components/MessageBrowser";
 import { ProduceForm } from "../components/ProduceForm";
@@ -21,14 +21,19 @@ export function TopicView() {
   const [tab, setTab] = useState<Tab>("Messages");
   const [draft, setDraft] = useState<ProduceRecord | undefined>();
   const [purges, setPurges] = useState(0);
-  const q = useQuery({ queryKey: ["topic", cluster, topic], queryFn: () => api.topic(cluster, topic), refetchInterval: 10_000 });
+  const q = useQuery({ ...queries.topic(cluster, topic), refetchInterval: 10_000 });
+  const throughput = useQuery({ ...queries.throughput(cluster, topic), refetchInterval: 5_000 });
+  const t = q.data;
+  const lastRate = throughput.data?.at(-1)?.produced;
 
   const confirm = useConfirm();
   const remove = useMutation({
     mutationFn: () => api.deleteTopic(cluster, topic),
     meta: { error: "Could not delete topic" },
     onSuccess: () => {
-      client.invalidateQueries({ queryKey: ["topics", cluster] });
+      client.setQueryData(queries.topics(cluster).queryKey, (list) => list?.filter((t) => t.name !== topic));
+      client.removeQueries({ queryKey: queries.topic(cluster, topic).queryKey });
+      client.invalidateQueries({ queryKey: queries.topics(cluster).queryKey });
       toast.success("Topic deleted", topic);
       navigate("..", { relative: "path" });
     },
@@ -38,8 +43,8 @@ export function TopicView() {
     mutationFn: () => api.purgeTopic(cluster, topic),
     meta: { error: "Could not purge topic" },
     onSuccess: ({ purged }) => {
-      client.invalidateQueries({ queryKey: ["topic", cluster, topic] });
-      client.invalidateQueries({ queryKey: ["topics", cluster] });
+      client.invalidateQueries({ queryKey: queries.topic(cluster, topic).queryKey });
+      client.invalidateQueries({ queryKey: queries.topics(cluster).queryKey });
       setPurges((n) => n + 1);
       toast.success("Topic purged", `${fmt.format(purged)} messages deleted from ${topic}`);
     },
@@ -82,7 +87,14 @@ export function TopicView() {
 
   return (
     <Page
-      title={topic}
+      title={
+        <span className="flex items-center gap-3">
+          <span className="truncate">{topic}</span>
+          {t && (t.underReplicated ? <Badge tone="bad">{t.underReplicated} under-replicated</Badge> : <Badge tone="ok">healthy</Badge>)}
+          {t?.internal && <Badge>internal</Badge>}
+        </span>
+      }
+      description={t && `${t.partitions} ${t.partitions === 1 ? "partition" : "partitions"} · replication ${t.replication} · retention ${retention(t.configs.find((c) => c.name === "retention.ms")?.value).toLowerCase()}`}
       actions={
         canAdmin && (
           <>
@@ -100,12 +112,14 @@ export function TopicView() {
         {(t) => (
           <>
             <Stats>
-              <Stat label="Partitions" value={t.partitions} />
-              <Stat label="Replication" value={t.replication} />
-              <Stat label="Messages" value={fmt.format(t.messages)} />
-              <Stat label="Size" value={t.size === undefined ? "—" : formatBytes(t.size)} />
-              <Stat label="Under-replicated" value={t.underReplicated} tone={t.underReplicated ? "bad" : "ok"} />
-              <Stat label="Retention" value={retention(t.configs.find((c) => c.name === "retention.ms")?.value)} />
+              <Stat
+                label={lastRate === undefined ? "Messages" : `Messages · ${rate(lastRate)} msg/s`}
+                value={fmt.format(t.messages)}
+                trend={throughput.data?.map((p) => p.produced)}
+              />
+              <Stat tone="info" label="Size on disk" value={t.size === undefined ? "—" : formatBytes(t.size)} />
+              <Stat tone={t.underReplicated ? "bad" : "ok"} label={`Partitions · replication ${t.replication}`} value={t.partitions} />
+              <Stat tone="muted" label="Retention" value={retention(t.configs.find((c) => c.name === "retention.ms")?.value)} />
             </Stats>
             <Tabs tabs={tabs} value={tab} onChange={setTab} />
             {tab === "Messages" && <MessageBrowser key={purges} cluster={cluster} topic={topic} readOnly={readOnly} onEdit={edit} />}
@@ -137,7 +151,7 @@ function retention(value: string | undefined) {
 }
 
 function Throughput({ cluster, topic }: { cluster: string; topic: string }) {
-  const q = useQuery({ queryKey: ["throughput", cluster, topic], queryFn: () => api.throughput(cluster, topic), refetchInterval: 5_000 });
+  const q = useQuery({ ...queries.throughput(cluster, topic), refetchInterval: 5_000 });
   const points = q.data ?? [];
   const last = points.at(-1);
   const produced = useMemo(() => points.map((p) => ({ t: p.t, v: p.produced })), [points]);
@@ -148,7 +162,7 @@ function Throughput({ cluster, topic }: { cluster: string; topic: string }) {
     <Query q={q}>
       {() => (
         <div className="flex flex-col gap-3">
-          {points.length === 0 && <Note tone="info">Collecting samples — the first data point appears within about 10 seconds. History covers the last hour while this page or Health is open.</Note>}
+          {points.length === 0 && <Note tone="info">Collecting samples — the first data point appears within about 10 seconds. History covers the last 15 minutes while this page or Health is open.</Note>}
           <div className="grid gap-3 lg:grid-cols-2">
             <ChartCard title="Write" subtitle="Produced to this topic (msg/s)" latest={last && rate(last.produced)} latestLabel="Produced" color={series.produced}>
               <LineChart data={produced} color={series.produced} format={rate} />
@@ -176,8 +190,8 @@ function Partitions({ cluster, topic, canAdmin }: { cluster: string; topic: Topi
     onSuccess: (_, n) => {
       toast.success("Partitions added", `${topic.name} now has ${n} partitions`);
       setTarget(null);
-      client.invalidateQueries({ queryKey: ["topic", cluster, topic.name] });
-      client.invalidateQueries({ queryKey: ["topics", cluster] });
+      client.invalidateQueries({ queryKey: queries.topic(cluster, topic.name).queryKey });
+      client.invalidateQueries({ queryKey: queries.topics(cluster).queryKey });
     },
   });
 
@@ -271,7 +285,7 @@ function Configs({ cluster, topic, readOnly }: { cluster: string; topic: Topic; 
       const [name, value] = Object.entries(configs)[0];
       toast.success(value === null ? "Config reset to default" : "Config updated", value === null ? name : `${name} = ${value}`);
       setEditing(null);
-      client.invalidateQueries({ queryKey: ["topic", cluster, topic.name] });
+      client.invalidateQueries({ queryKey: queries.topic(cluster, topic.name).queryKey });
     },
   });
 

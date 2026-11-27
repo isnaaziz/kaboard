@@ -1,4 +1,5 @@
 import { Badge, Page } from "../components/ui";
+import { appVersion, BuildInfo } from "../components/BuildInfo";
 import { Logo } from "../components/Logo";
 
 const author = "IAN";
@@ -14,6 +15,9 @@ const features = [
   "Server-side CEL filtering",
   "Consumer group lag and offset reset",
   "Produce and replay messages",
+  "Cluster health monitoring with adaptive sampling",
+  "Kafka users (SASL/SCRAM) and ACL management",
+  "Audit log of every change",
 ];
 
 export function About() {
@@ -25,8 +29,9 @@ export function About() {
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-semibold text-zinc-50">Kaboard</h2>
-              <Badge tone="info">v{__APP_VERSION__}</Badge>
+              <Badge tone="info">{appVersion}</Badge>
             </div>
+            <BuildInfo className="text-xs text-zinc-500" />
             <p className="text-zinc-400">A fast, lightweight web UI to explore, debug and operate Apache Kafka clusters.</p>
           </div>
         </section>

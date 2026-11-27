@@ -15,15 +15,14 @@ import (
 	"sync"
 	"time"
 
+	"kaboard/internal/model"
+
 	"github.com/bufbuild/protocompile"
 	"github.com/hamba/avro/v2"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
-
-	"kaboard/internal/serde"
-	"kaboard/internal/store"
 )
 
 const (
@@ -55,7 +54,7 @@ type Client struct {
 	cache map[uint32]*entry
 }
 
-func New(cfg *store.SchemaRegistry) (*Client, error) {
+func New(cfg *model.SchemaRegistry) (*Client, error) {
 	if cfg == nil || strings.TrimSpace(cfg.URL) == "" {
 		return nil, nil
 	}
@@ -76,20 +75,20 @@ func (c *Client) Ping(ctx context.Context) error {
 }
 
 // Decode handles the Confluent wire format: magic byte 0, a 4-byte schema ID, then the encoded payload.
-func (c *Client) Decode(ctx context.Context, b []byte) (serde.Payload, bool) {
+func (c *Client) Decode(ctx context.Context, b []byte) (model.Payload, bool) {
 	if len(b) < 5 || b[0] != 0 {
-		return serde.Payload{}, false
+		return model.Payload{}, false
 	}
 	id := binary.BigEndian.Uint32(b[1:5])
 	e := c.lookup(ctx, id)
 	if e.err != nil {
-		return serde.Payload{}, false
+		return model.Payload{}, false
 	}
 	text, err := e.decode(b[5:])
 	if err != nil {
-		return serde.Payload{}, false
+		return model.Payload{}, false
 	}
-	return serde.Payload{Format: e.format, Text: text, Size: len(b), SchemaID: int(id), Raw: base64.StdEncoding.EncodeToString(b)}, true
+	return model.Payload{Format: e.format, Text: text, Size: len(b), SchemaID: int(id), Raw: base64.StdEncoding.EncodeToString(b)}, true
 }
 
 func (c *Client) lookup(ctx context.Context, id uint32) *entry {

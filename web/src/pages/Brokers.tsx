@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, type BrokerDisk } from "../api";
+import { type BrokerDisk, queries } from "../api";
 import { Badge, cx, formatBytes, Page, Query, Stat, Stats, Table, Td, Th, Tr, useCluster } from "../components/ui";
 
 const hint = "cursor-help underline decoration-dotted underline-offset-2";
@@ -34,13 +34,13 @@ function Usage({ d }: { d?: BrokerDisk }) {
 
 export function Brokers() {
   const { cluster } = useCluster();
-  const q = useQuery({ queryKey: ["overview", cluster], queryFn: () => api.overview(cluster), refetchInterval: 10_000 });
-  const disks = useQuery({ queryKey: ["disks", cluster], queryFn: () => api.disks(cluster), refetchInterval: 30_000, retry: false });
+  const q = useQuery({ ...queries.overview(cluster), refetchInterval: 10_000 });
+  const disks = useQuery({ ...queries.disks(cluster), refetchInterval: 30_000, retry: false });
   const byBroker = new Map((disks.data ?? []).map((d) => [d.broker, d]));
   const data = disks.data?.reduce((sum, d) => sum + d.data, 0);
 
   return (
-    <Page title="Brokers">
+    <Page title="Brokers" description="Broker nodes, controller and disk usage">
       <Query q={q}>
         {(o) => (
           <>

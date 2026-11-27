@@ -18,6 +18,7 @@ import (
 	"github.com/twmb/franz-go/pkg/sasl/plain"
 	"github.com/twmb/franz-go/pkg/sasl/scram"
 
+	"kaboard/internal/model"
 	"kaboard/internal/schema"
 	"kaboard/internal/store"
 )
@@ -26,6 +27,7 @@ var (
 	ErrNotFound = errors.New("not found")
 	ErrConflict = errors.New("conflict")
 	ErrInvalid  = errors.New("invalid request")
+	ErrBusy     = errors.New("busy")
 )
 
 var validName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
@@ -39,6 +41,11 @@ type Cluster struct {
 	monitor  *monitor
 	schemas  *schema.Client
 	disks    diskTracker
+	topics   memo[[]model.TopicSummary]
+	sizes    memo[logSizes]
+	groups   memo[[]model.GroupSummary]
+	pending  pendingTopics
+	scans    chan struct{}
 	ctx      context.Context
 	cancel   context.CancelFunc
 }
@@ -69,7 +76,7 @@ func (r *Registry) Get(name string) (*Cluster, bool) {
 	return c, ok
 }
 
-func (r *Registry) List() []store.Cluster {
+func (r *Registry) List() []model.ClusterConfig {
 	all := r.store.All()
 	for i := range all {
 		all[i] = all[i].Masked()
@@ -77,23 +84,23 @@ func (r *Registry) List() []store.Cluster {
 	return all
 }
 
-func (r *Registry) Save(original string, cfg store.Cluster) (store.Cluster, error) {
+func (r *Registry) Save(original string, cfg model.ClusterConfig) (model.ClusterConfig, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	cfg, err := r.prepare(original, cfg)
 	if err != nil {
-		return store.Cluster{}, err
+		return model.ClusterConfig{}, err
 	}
 	if _, taken := r.clusters[cfg.Name]; taken && cfg.Name != original {
-		return store.Cluster{}, fmt.Errorf("%w: cluster %q already exists", ErrConflict, cfg.Name)
+		return model.ClusterConfig{}, fmt.Errorf("%w: cluster %q already exists", ErrConflict, cfg.Name)
 	}
 	c, err := dial(cfg)
 	if err != nil {
-		return store.Cluster{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return model.ClusterConfig{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	if err := r.store.Put(original, cfg); err != nil {
 		c.close()
-		return store.Cluster{}, err
+		return model.ClusterConfig{}, err
 	}
 	if old, ok := r.clusters[original]; ok {
 		old.close()
@@ -118,16 +125,16 @@ func (r *Registry) Delete(name string) error {
 	return nil
 }
 
-func (r *Registry) Test(ctx context.Context, original string, cfg store.Cluster) (Overview, error) {
+func (r *Registry) Test(ctx context.Context, original string, cfg model.ClusterConfig) (model.Overview, error) {
 	r.mu.RLock()
 	cfg, err := r.prepare(original, cfg)
 	r.mu.RUnlock()
 	if err != nil {
-		return Overview{}, err
+		return model.Overview{}, err
 	}
 	c, err := dial(cfg)
 	if err != nil {
-		return Overview{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return model.Overview{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	defer c.close()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -150,7 +157,7 @@ func (r *Registry) Close() {
 	}
 }
 
-func (r *Registry) prepare(original string, cfg store.Cluster) (store.Cluster, error) {
+func (r *Registry) prepare(original string, cfg model.ClusterConfig) (model.ClusterConfig, error) {
 	cfg.Name = strings.TrimSpace(cfg.Name)
 	cfg.Brokers = slices.DeleteFunc(cfg.Brokers, func(b string) bool { return strings.TrimSpace(b) == "" })
 	switch {
@@ -169,16 +176,16 @@ func (r *Registry) prepare(original string, cfg store.Cluster) (store.Cluster, e
 	return cfg.WithSecretsFrom(old), nil
 }
 
-func (r *Registry) find(name string) (store.Cluster, bool) {
+func (r *Registry) find(name string) (model.ClusterConfig, bool) {
 	all := r.store.All()
-	i := slices.IndexFunc(all, func(c store.Cluster) bool { return c.Name == name })
+	i := slices.IndexFunc(all, func(c model.ClusterConfig) bool { return c.Name == name })
 	if i < 0 {
-		return store.Cluster{}, false
+		return model.ClusterConfig{}, false
 	}
 	return all[i], true
 }
 
-func dial(cfg store.Cluster) (*Cluster, error) {
+func dial(cfg model.ClusterConfig) (*Cluster, error) {
 	opts, err := options(cfg)
 	if err != nil {
 		return nil, err
@@ -195,7 +202,9 @@ func dial(cfg store.Cluster) (*Cluster, error) {
 	admin.SetTimeoutMillis(10_000)
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Cluster{Name: cfg.Name, ReadOnly: cfg.ReadOnly, opts: opts, client: client, admin: admin, schemas: schemas, ctx: ctx, cancel: cancel}
-	c.monitor = &monitor{cluster: c}
+	c.topics.ttl, c.sizes.ttl, c.groups.ttl = 10*time.Second, time.Minute, 10*time.Second
+	c.monitor = newMonitor(c)
+	c.scans = make(chan struct{}, maxConcurrentScans)
 	return c, nil
 }
 
@@ -208,7 +217,7 @@ func (c *Cluster) consumer(extra ...kgo.Opt) (*kgo.Client, error) {
 	return kgo.NewClient(append(slices.Clone(c.opts), extra...)...)
 }
 
-func options(cfg store.Cluster) ([]kgo.Opt, error) {
+func options(cfg model.ClusterConfig) ([]kgo.Opt, error) {
 	opts := []kgo.Opt{
 		kgo.SeedBrokers(cfg.Brokers...),
 		kgo.ClientID("kaboard"),
@@ -231,7 +240,7 @@ func options(cfg store.Cluster) ([]kgo.Opt, error) {
 	return opts, nil
 }
 
-func mechanism(s *store.SASL) (sasl.Mechanism, error) {
+func mechanism(s *model.SASL) (sasl.Mechanism, error) {
 	switch strings.ToUpper(s.Mechanism) {
 	case "PLAIN":
 		return plain.Auth{User: s.Username, Pass: s.Password}.AsMechanism(), nil
@@ -243,7 +252,7 @@ func mechanism(s *store.SASL) (sasl.Mechanism, error) {
 	return nil, fmt.Errorf("unsupported sasl mechanism %q", s.Mechanism)
 }
 
-func tlsConfig(t *store.TLS) (*tls.Config, error) {
+func tlsConfig(t *model.TLS) (*tls.Config, error) {
 	tc := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: t.InsecureSkipVerify}
 	if t.CA != "" {
 		pool := x509.NewCertPool()

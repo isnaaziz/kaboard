@@ -7,78 +7,33 @@ import (
 	"fmt"
 	"slices"
 
+	"kaboard/internal/model"
+
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 )
 
-type Broker struct {
-	ID         int32  `json:"id"`
-	Host       string `json:"host"`
-	Port       int32  `json:"port"`
-	Rack       string `json:"rack,omitempty"`
-	Controller bool   `json:"controller"`
-}
-
-type Overview struct {
-	ClusterID  string   `json:"clusterId"`
-	Controller int32    `json:"controller"`
-	Brokers    []Broker `json:"brokers"`
-}
-
-type TopicSummary struct {
-	Name            string `json:"name"`
-	Internal        bool   `json:"internal"`
-	Partitions      int    `json:"partitions"`
-	Replication     int    `json:"replication"`
-	UnderReplicated int    `json:"underReplicated"`
-	Messages        int64  `json:"messages"`
-	Size            *int64 `json:"size,omitempty"`
-}
-
-type Partition struct {
-	ID       int32   `json:"id"`
-	Leader   int32   `json:"leader"`
-	Replicas []int32 `json:"replicas"`
-	ISR      []int32 `json:"isr"`
-	Offline  []int32 `json:"offline"`
-	Start    int64   `json:"start"`
-	End      int64   `json:"end"`
-	Size     *int64  `json:"size,omitempty"`
-}
-
-type ConfigEntry struct {
-	Name      string `json:"name"`
-	Value     string `json:"value"`
-	Source    string `json:"source"`
-	Sensitive bool   `json:"sensitive"`
-}
-
-type Topic struct {
-	TopicSummary
-	PartitionList []Partition   `json:"partitionList"`
-	Configs       []ConfigEntry `json:"configs"`
-}
-
-type CreateTopic struct {
-	Name        string             `json:"name"`
-	Partitions  int32              `json:"partitions"`
-	Replication int16              `json:"replication"`
-	Configs     map[string]*string `json:"configs"`
-}
-
-func (c *Cluster) Overview(ctx context.Context) (Overview, error) {
+func (c *Cluster) Overview(ctx context.Context) (model.Overview, error) {
 	m, err := c.admin.BrokerMetadata(ctx)
 	if err != nil {
-		return Overview{}, err
+		return model.Overview{}, err
 	}
-	brokers := make([]Broker, 0, len(m.Brokers))
+	brokers := make([]model.Broker, 0, len(m.Brokers))
 	for _, b := range m.Brokers {
-		brokers = append(brokers, Broker{ID: b.NodeID, Host: b.Host, Port: b.Port, Rack: deref(b.Rack), Controller: b.NodeID == m.Controller})
+		brokers = append(brokers, model.Broker{ID: b.NodeID, Host: b.Host, Port: b.Port, Rack: deref(b.Rack), Controller: b.NodeID == m.Controller})
 	}
-	return Overview{ClusterID: m.Cluster, Controller: m.Controller, Brokers: brokers}, nil
+	return model.Overview{ClusterID: m.Cluster, Controller: m.Controller, Brokers: brokers}, nil
 }
 
-func (c *Cluster) Topics(ctx context.Context) ([]TopicSummary, error) {
+func (c *Cluster) Topics(ctx context.Context) ([]model.TopicSummary, error) {
+	list, err := c.topics.get(ctx, c.fetchTopics)
+	if err != nil {
+		return nil, err
+	}
+	return c.pending.apply(list), nil
+}
+
+func (c *Cluster) fetchTopics(ctx context.Context) ([]model.TopicSummary, error) {
 	details, err := c.admin.ListTopicsWithInternal(ctx)
 	if err != nil {
 		return nil, err
@@ -87,48 +42,48 @@ func (c *Cluster) Topics(ctx context.Context) ([]TopicSummary, error) {
 	if err != nil {
 		return nil, err
 	}
-	sizes := c.logSizes(ctx, details.TopicsSet())
-	out := make([]TopicSummary, 0, len(details))
+	sizes, _ := c.sizes.get(ctx, func(ctx context.Context) (logSizes, error) { return c.logSizes(ctx, details.TopicsSet()), nil })
+	out := make([]model.TopicSummary, 0, len(details))
 	for _, d := range details.Sorted() {
 		out = append(out, summarize(d, starts, ends, sizes))
 	}
 	return out, nil
 }
 
-func (c *Cluster) Topic(ctx context.Context, name string) (Topic, error) {
+func (c *Cluster) Topic(ctx context.Context, name string) (model.Topic, error) {
 	details, err := c.admin.ListTopicsWithInternal(ctx, name)
 	if err != nil {
-		return Topic{}, err
+		return model.Topic{}, err
 	}
 	d, ok := details[name]
 	if !ok || d.Err != nil {
-		return Topic{}, notFound("topic", name, d.Err)
+		return model.Topic{}, notFound("topic", name, d.Err)
 	}
 	starts, ends, err := c.watermarks(ctx, name)
 	if err != nil {
-		return Topic{}, err
+		return model.Topic{}, err
 	}
 	configs, err := c.topicConfigs(ctx, name)
 	if err != nil {
-		return Topic{}, err
+		return model.Topic{}, err
 	}
 	sizes := c.logSizes(ctx, details.TopicsSet())
-	parts := make([]Partition, 0, len(d.Partitions))
+	parts := make([]model.Partition, 0, len(d.Partitions))
 	for _, p := range d.Partitions.Sorted() {
 		s, _ := starts.Lookup(name, p.Partition)
 		e, _ := ends.Lookup(name, p.Partition)
-		parts = append(parts, Partition{
+		parts = append(parts, model.Partition{
 			ID: p.Partition, Leader: p.Leader, Replicas: p.Replicas, ISR: p.ISR,
 			Offline: p.OfflineReplicas, Start: s.Offset, End: e.Offset, Size: sizes.partition(name, p),
 		})
 	}
-	return Topic{TopicSummary: summarize(d, starts, ends, sizes), PartitionList: parts, Configs: configs}, nil
+	return model.Topic{TopicSummary: summarize(d, starts, ends, sizes), PartitionList: parts, Configs: configs}, nil
 }
 
-// CreateTopic answers from the create response: metadata for a fresh topic lags, so re-reading it right away fails.
-func (c *Cluster) CreateTopic(ctx context.Context, req CreateTopic) (TopicSummary, error) {
+func (c *Cluster) CreateTopic(ctx context.Context, req model.CreateTopic) (model.TopicSummary, error) {
+	defer c.topicsChanged()
 	if req.Name == "" {
-		return TopicSummary{}, fmt.Errorf("%w: topic name is required", ErrInvalid)
+		return model.TopicSummary{}, fmt.Errorf("%w: topic name is required", ErrInvalid)
 	}
 	if req.Partitions == 0 {
 		req.Partitions = -1
@@ -138,18 +93,26 @@ func (c *Cluster) CreateTopic(ctx context.Context, req CreateTopic) (TopicSummar
 	}
 	resp, err := c.admin.CreateTopic(ctx, req.Partitions, req.Replication, req.Configs, req.Name)
 	if err != nil {
-		return TopicSummary{}, err
+		return model.TopicSummary{}, err
 	}
 	if errors.Is(resp.Err, kerr.TopicAlreadyExists) {
-		return TopicSummary{}, fmt.Errorf("%w: topic %q already exists", ErrConflict, req.Name)
+		return model.TopicSummary{}, fmt.Errorf("%w: topic %q already exists", ErrConflict, req.Name)
 	}
 	if err := wrap(resp.Err, resp.ErrMessage); err != nil {
-		return TopicSummary{}, err
+		return model.TopicSummary{}, err
 	}
-	return TopicSummary{Name: req.Name, Partitions: int(resp.NumPartitions), Replication: int(resp.ReplicationFactor)}, nil
+	created := model.TopicSummary{Name: req.Name, Partitions: int(resp.NumPartitions), Replication: int(resp.ReplicationFactor)}
+	c.pending.created(created)
+	return created, nil
+}
+
+func (c *Cluster) topicsChanged() {
+	c.topics.reset()
+	c.sizes.reset()
 }
 
 func (c *Cluster) DeleteTopic(ctx context.Context, name string) error {
+	defer c.topicsChanged()
 	resp, err := c.admin.DeleteTopics(ctx, name)
 	if err != nil {
 		return err
@@ -157,10 +120,15 @@ func (c *Cluster) DeleteTopic(ctx context.Context, name string) error {
 	if r := resp[name]; errors.Is(r.Err, kerr.UnknownTopicOrPartition) {
 		return notFound("topic", name, r.Err)
 	}
-	return resp.Error()
+	if err := resp.Error(); err != nil {
+		return err
+	}
+	c.pending.deleted(name)
+	return nil
 }
 
 func (c *Cluster) SetPartitions(ctx context.Context, name string, count int) error {
+	defer c.topicsChanged()
 	current, err := c.Topic(ctx, name)
 	if err != nil {
 		return err
@@ -177,6 +145,7 @@ func (c *Cluster) SetPartitions(ctx context.Context, name string, count int) err
 }
 
 func (c *Cluster) PurgeTopic(ctx context.Context, name string) (int64, error) {
+	defer c.topicsChanged()
 	ends, err := c.admin.ListEndOffsets(ctx, name)
 	if err != nil {
 		return 0, err
@@ -231,7 +200,7 @@ func (c *Cluster) AlterTopicConfigs(ctx context.Context, name string, set map[st
 	return nil
 }
 
-func (c *Cluster) topicConfigs(ctx context.Context, name string) ([]ConfigEntry, error) {
+func (c *Cluster) topicConfigs(ctx context.Context, name string) ([]model.ConfigEntry, error) {
 	rcs, err := c.admin.DescribeTopicConfigs(ctx, name)
 	if err != nil {
 		return nil, err
@@ -240,11 +209,11 @@ func (c *Cluster) topicConfigs(ctx context.Context, name string) ([]ConfigEntry,
 	if err != nil {
 		return nil, err
 	}
-	out := make([]ConfigEntry, 0, len(rc.Configs))
+	out := make([]model.ConfigEntry, 0, len(rc.Configs))
 	for _, cfg := range rc.Configs {
-		out = append(out, ConfigEntry{Name: cfg.Key, Value: cfg.MaybeValue(), Source: cfg.Source.String(), Sensitive: cfg.Sensitive})
+		out = append(out, model.ConfigEntry{Name: cfg.Key, Value: cfg.MaybeValue(), Source: cfg.Source.String(), Sensitive: cfg.Sensitive})
 	}
-	slices.SortFunc(out, func(a, b ConfigEntry) int { return cmp.Compare(a.Name, b.Name) })
+	slices.SortFunc(out, func(a, b model.ConfigEntry) int { return cmp.Compare(a.Name, b.Name) })
 	return out, nil
 }
 
@@ -260,8 +229,8 @@ func (c *Cluster) watermarks(ctx context.Context, topics ...string) (kadm.Listed
 	return starts, ends, err
 }
 
-func summarize(d kadm.TopicDetail, starts, ends kadm.ListedOffsets, sizes logSizes) TopicSummary {
-	s := TopicSummary{Name: d.Topic, Internal: d.IsInternal, Partitions: len(d.Partitions)}
+func summarize(d kadm.TopicDetail, starts, ends kadm.ListedOffsets, sizes logSizes) model.TopicSummary {
+	s := model.TopicSummary{Name: d.Topic, Internal: d.IsInternal, Partitions: len(d.Partitions)}
 	if sizes != nil {
 		s.Size = new(int64)
 	}

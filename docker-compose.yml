@@ -1,6 +1,9 @@
 services:
   kaboard:
-    build: .
+    build:
+      context: .
+      args:
+        COMMIT: ${COMMIT:-}
     restart: unless-stopped
     ports:
       - "4411:4411"

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
-import { api, type AuthState, type Principal, type Role } from "./api";
+import { api, type Principal, type Role, queries } from "./api";
 
 const rank: Record<Role, number> = { none: 0, viewer: 1, operator: 2, admin: 3 };
 
@@ -28,7 +28,7 @@ export function useSignIn() {
   return useCallback(
     (user: Principal) => {
       client.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
-      client.setQueryData<AuthState>(["auth"], { setupRequired: false, user });
+      client.setQueryData(queries.auth().queryKey, { setupRequired: false, user });
     },
     [client],
   );
@@ -40,7 +40,7 @@ export function AuthProvider({ user, children }: { user: Principal; children: Re
   const logout = useCallback(async () => {
     await api.logout().catch(() => undefined);
     client.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
-    client.setQueryData<AuthState>(["auth"], { setupRequired: false });
+    client.setQueryData(queries.auth().queryKey, { setupRequired: false });
   }, [client]);
 
   const value = useMemo<AuthContextValue>(

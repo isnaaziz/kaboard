@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, requestHeaders, type Message, type Progress } from "./api";
+import { api, ApiError, errorText, requestHeaders, type Message, type Progress } from "./api";
 
 export type Mode = "newest" | "oldest" | "offset" | "timestamp" | "tail";
 
@@ -157,7 +157,7 @@ async function readStream(url: string, signal: AbortSignal, on: (event: string, 
   const res = await fetch(url, { signal, headers: { ...requestHeaders, Accept: "text/event-stream" } });
   if (!res.ok || !res.body) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new ApiError(res.status, body.error);
+    throw new ApiError(res.status, errorText(body.error));
   }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";

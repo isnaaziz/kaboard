@@ -6,6 +6,8 @@ import { submit } from "../components/ui";
 import { PasswordInput } from "../components/PasswordInput";
 import { ThemeToggle } from "../theme";
 import { Logo } from "../components/Logo";
+import { BuildInfo } from "../components/BuildInfo";
+import { StreamDiagram } from "../components/StreamDiagram";
 
 type Mode = "login" | "setup";
 
@@ -34,9 +36,9 @@ export function Login({ mode }: { mode: Mode }) {
   const error = auth.error?.message ?? (mismatch ? "Passwords do not match" : null);
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-zinc-950">
-      <ThemeToggle className="absolute top-6 right-6 w-32" />
-      <div className="flex flex-1 flex-col items-center justify-center px-4 py-12">
+    <div className="relative grid min-h-screen bg-zinc-950 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+      <ThemeToggle className="absolute top-6 right-6 z-10 w-32" />
+      <div className="relative flex flex-col items-center justify-center px-4 pt-12 pb-24">
         <div className="w-full max-w-md">
           <div className="mb-12 flex flex-col gap-4">
             <div className="flex items-center gap-3">
@@ -123,7 +125,18 @@ export function Login({ mode }: { mode: Mode }) {
             Sessions expire after 8 hours of inactivity
           </p>
         </div>
+        <footer className="absolute inset-x-0 bottom-6 flex flex-col items-center gap-1 text-[11px] text-zinc-500">
+          <BuildInfo />
+          <span>© {new Date().getFullYear()} Kaboard · MIT License</span>
+        </footer>
       </div>
+      <aside className="relative hidden flex-col justify-center gap-10 overflow-hidden border-l border-zinc-800 bg-zinc-900/40 px-12 py-16 lg:flex">
+        <div className="flex flex-col gap-3">
+          <h2 className="text-4xl font-semibold tracking-tight text-zinc-50">Every stream, one place.</h2>
+          <p className="max-w-lg text-base text-zinc-400">Watch topics, consumer lag and broker health in real time, and manage access for every application connecting to your cluster.</p>
+        </div>
+        <StreamDiagram />
+      </aside>
     </div>
   );
 }

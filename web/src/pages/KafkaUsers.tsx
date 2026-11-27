@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, type KafkaGrant, type KafkaPrincipal } from "../api";
+import { api, type KafkaGrant, type KafkaPrincipal, queries } from "../api";
 import { Menu } from "../components/Menu";
 import { Modal, useConfirm } from "../components/Modal";
 import { PasswordInput } from "../components/PasswordInput";
 import { Select, type Option } from "../components/Select";
 import { toast } from "../components/Toast";
 import { Badge, Button, Field, Note, Page, Query, submit, Table, Td, Th, Tr, useCluster } from "../components/ui";
-import { Avatar } from "./Users";
+import { Avatar } from "../components/Avatar";
 
 const mechanisms: Option<string>[] = [
   { value: "SCRAM-SHA-512", label: "SCRAM-SHA-512" },
@@ -25,11 +25,10 @@ export function KafkaUsers() {
   const { cluster } = useCluster();
   const client = useQueryClient();
   const confirm = useConfirm();
-  const key = ["principals", cluster];
-  const q = useQuery({ queryKey: key, queryFn: () => api.principals(cluster) });
+  const q = useQuery(queries.principals(cluster));
   const [credential, setCredential] = useState<string | "new" | null>(null);
   const [granting, setGranting] = useState<string | null>(null);
-  const refresh = () => client.invalidateQueries({ queryKey: key });
+  const refresh = () => client.invalidateQueries({ queryKey: queries.principals(cluster).queryKey });
 
   const remove = useMutation({
     mutationFn: (user: string) => api.deletePrincipal(cluster, user),
@@ -63,13 +62,13 @@ export function KafkaUsers() {
   return (
     <Page
       title="Kafka Users"
+      description="SASL/SCRAM users and ACLs for applications connecting to this cluster"
       actions={
         <Button variant="primary" onClick={() => setCredential("new")}>
           Add Kafka user
         </Button>
       }
     >
-      <p className="text-xs text-zinc-500">SASL/SCRAM users and ACLs on the brokers, for applications connecting to this cluster. Separate from Kaboard sign-in users.</p>
       <Query q={q}>
         {(data) => (
           <>
@@ -209,7 +208,6 @@ function GrantForm({ cluster, user, onDone, onClose }: { cluster: string; user: 
   const save = useMutation({
     mutationFn: async () => {
       await api.addGrant(cluster, user, { resource: "topic", name: form.topic, pattern: form.topicPattern, operations: [...presets[form.preset].topic] });
-      // Consumers in a group also need READ on that group to join it and commit offsets.
       if (needsGroup && form.group) await api.addGrant(cluster, user, { resource: "group", name: form.group, pattern: form.groupPattern, operations: ["READ"] });
     },
     meta: { error: "Could not grant access" },

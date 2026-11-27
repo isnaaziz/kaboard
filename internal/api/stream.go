@@ -15,6 +15,7 @@ import (
 
 	"kaboard/internal/filter"
 	"kaboard/internal/kafka"
+	"kaboard/internal/model"
 )
 
 const (
@@ -23,7 +24,7 @@ const (
 	defaultLimit  = 100
 	maxLimit      = 10_000
 	defaultScan   = 20_000
-	maxScan       = 10_000_000
+	maxScan       = 2_000_000
 )
 
 type sse struct {
@@ -40,8 +41,8 @@ func (s *sse) send(event string, v any) error {
 	return err
 }
 
-func (s *sse) Message(m kafka.Message) error   { return s.send("message", m) }
-func (s *sse) Progress(p kafka.Progress) error { return s.send("progress", p) }
+func (s *sse) Message(m model.Message) error   { return s.send("message", m) }
+func (s *sse) Progress(p model.Progress) error { return s.send("progress", p) }
 func (s *sse) Flush() error                    { return s.rc.Flush() }
 
 func (s *Server) browse(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +56,12 @@ func (s *Server) browse(w http.ResponseWriter, r *http.Request) {
 		detail += ", filter " + f
 	}
 	annotate(r, "", detail)
+	release, err := clusterFrom(r).ReserveScan(req)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer release()
 	timeout := browseTimeout
 	if req.Mode == kafka.ModeTail {
 		timeout = tailTimeout

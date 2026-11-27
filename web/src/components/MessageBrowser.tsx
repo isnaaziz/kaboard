@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, replayRecord, type Message, type ProduceRecord, type Progress } from "../api";
+import { api, replayRecord, type Message, type ProduceRecord, type Progress, queries } from "../api";
 import { useBrowse, type BrowseParams, type Mode, type Status } from "../useBrowse";
 import { MessageDetail } from "./MessageDetail";
 import { options, Select } from "./Select";
@@ -44,7 +44,7 @@ const statusColor: Record<Status, string> = {
   error: "bg-rose-500",
 };
 
-const columns = "grid grid-cols-[28px_64px_96px_190px_minmax(80px,1fr)_minmax(200px,3fr)] items-center gap-3 px-3";
+const columns = "grid grid-cols-[28px_72px_104px_190px_minmax(80px,1fr)_minmax(200px,3fr)] items-center gap-3 px-4";
 
 const key = (m: Message) => `${m.partition}:${m.offset}`;
 
@@ -85,7 +85,7 @@ type Props = { cluster: string; topic: string; readOnly: boolean; onEdit: (r: Pr
 
 export function MessageBrowser({ cluster, topic, readOnly, onEdit }: Props) {
   const browse = useBrowse(cluster, topic);
-  const formats = useQuery({ queryKey: ["formats"], queryFn: api.formats, staleTime: Infinity });
+  const formats = useQuery(queries.formats());
   const formatOptions = options(formats.data ?? ["auto"]);
   const [params, setParams] = useState<Params>({
     mode: "newest",
@@ -136,7 +136,7 @@ export function MessageBrowser({ cluster, topic, readOnly, onEdit }: Props) {
 
   return (
     <div className="flex flex-col gap-3">
-      <form className="flex flex-col gap-2 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3" onSubmit={submit(onSubmit)}>
+      <form className="flex flex-col gap-2 rounded-xl border border-zinc-800 bg-zinc-900/40 p-3" onSubmit={submit(onSubmit)}>
         <div className="flex flex-wrap items-center gap-2">
           <fieldset disabled={streaming} className="contents">
             <Select aria-label="Mode" className="w-36" value={params.mode} options={modes} onChange={(mode) => set("mode", mode)} />
@@ -369,11 +369,11 @@ function MessageTable({ messages: raw, selected, checked, onSelect, onToggle }: 
     const compare = comparators[sort.column];
     return [...raw].sort(sort.desc ? (a, b) => compare(b, a) : compare);
   }, [raw, sort]);
-  const rows = useVirtualizer({ count: messages.length, getScrollElement: () => parent.current, estimateSize: () => 32, overscan: 20 });
+  const rows = useVirtualizer({ count: messages.length, getScrollElement: () => parent.current, estimateSize: () => 36, overscan: 20 });
 
   return (
-    <div ref={parent} className="h-[calc(100vh-380px)] min-h-80 overflow-auto rounded-lg border border-zinc-800">
-      <div className={cx(columns, "sticky top-0 z-10 h-8 border-b border-zinc-800 bg-zinc-900 text-xs font-medium text-zinc-500")}>
+    <div ref={parent} className="h-[calc(100vh-380px)] min-h-80 overflow-auto rounded-xl border border-zinc-800 bg-zinc-900/40">
+      <div className={cx(columns, "sticky top-0 z-10 h-10 border-b border-zinc-800 bg-zinc-900 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase")}>
         <span />
         {headers.map((h) => (
           <button
@@ -399,20 +399,22 @@ function MessageTable({ messages: raw, selected, checked, onSelect, onToggle }: 
               style={{ transform: `translateY(${row.start}px)` }}
               className={cx(
                 columns,
-                "absolute inset-x-0 top-0 h-8 cursor-pointer border-b border-zinc-800/50 tabular-nums text-xs",
-                selected && key(selected) === k ? "bg-indigo-500/15" : "hover:bg-zinc-800/40",
+                "absolute inset-x-0 top-0 h-9 cursor-pointer border-b border-zinc-800/50 text-xs tabular-nums transition-colors",
+                selected && key(selected) === k ? "bg-indigo-500/10 shadow-[inset_2px_0_0_var(--color-indigo-500)]" : "hover:bg-zinc-800/40",
               )}
             >
               <span onClick={(e) => e.stopPropagation()}>
                 <input type="checkbox" checked={checked.has(k)} onChange={() => onToggle(m)} />
               </span>
-              <span>{m.partition}</span>
-              <span>{m.offset}</span>
-              <span className="text-zinc-400">{formatTime(m.timestamp)}</span>
-              <span className="truncate">{m.key.format === "null" ? <i className="text-zinc-600">null</i> : m.key.text}</span>
+              <span>
+                <span className="rounded-md bg-zinc-800 px-1.5 py-0.5 text-[11px] font-medium text-zinc-300">P{m.partition}</span>
+              </span>
+              <span className="font-medium text-zinc-200">{fmt.format(m.offset)}</span>
+              <span className="text-zinc-500">{formatTime(m.timestamp)}</span>
+              <span className="truncate font-mono text-[11px] text-zinc-300">{m.key.format === "null" ? <span className="text-zinc-600">null</span> : m.key.text}</span>
               <span className="flex min-w-0 items-center gap-2">
-                <em className={cx("shrink-0 rounded px-1 text-[10px] not-italic uppercase", formatColor[m.value.format] ?? formatColor.null)}>{m.value.format}</em>
-                <span className="truncate">{m.value.text.slice(0, 400)}</span>
+                <em className={cx("shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold not-italic uppercase", formatColor[m.value.format] ?? formatColor.null)}>{m.value.format}</em>
+                <span className="truncate font-mono text-[11px] text-zinc-400">{m.value.text.slice(0, 400)}</span>
               </span>
             </div>
           );

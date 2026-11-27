@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { api, type Health as HealthData, type HealthStatus, type PartitionCell } from "../api";
+import { type Health as HealthData, type HealthStatus, type PartitionCell, queries } from "../api";
 import { LineChart } from "../components/LineChart";
 import { Badge, cx, fmt, Page, Query, Section, Stat, Stats, stateTone, Table, Td, Th, Tr, useCluster } from "../components/ui";
 
@@ -11,10 +11,10 @@ export const series = {
   lag: "var(--series-lag)",
 };
 
-const status: Record<HealthStatus, { color: string; icon: string; label: string; banner: string }> = {
-  good: { color: "#0ca30c", icon: "✓", label: "Healthy", banner: "It's all good" },
-  warning: { color: "#fab219", icon: "!", label: "Warning", banner: "Needs attention" },
-  critical: { color: "#d03b3b", icon: "✕", label: "Critical", banner: "Critical issues detected" },
+const status: Record<HealthStatus, { dot: string; edge: string; icon: string; label: string; banner: string }> = {
+  good: { dot: "bg-emerald-500", edge: "border-l-emerald-500", icon: "✓", label: "Healthy", banner: "It's all good" },
+  warning: { dot: "bg-amber-500", edge: "border-l-amber-500", icon: "!", label: "Warning", banner: "Needs attention" },
+  critical: { dot: "bg-rose-500", edge: "border-l-rose-500", icon: "✕", label: "Critical", banner: "Critical issues detected" },
 };
 
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
@@ -23,10 +23,10 @@ export const count = (v: number) => compact.format(Math.round(v));
 
 export function Health() {
   const { cluster } = useCluster();
-  const q = useQuery({ queryKey: ["health", cluster], queryFn: () => api.health(cluster), refetchInterval: 5_000 });
+  const q = useQuery({ ...queries.health(cluster), refetchInterval: 5_000 });
 
   return (
-    <Page title="Health">
+    <Page title="Overview" description="Cluster health, throughput and lag">
       <Query q={q}>{(h) => <Dashboard cluster={cluster} health={h} />}</Query>
     </Page>
   );
@@ -126,9 +126,9 @@ function Banner({ health: h, issues }: { health: HealthData; issues: number }) {
   const s = status[h.status];
   const ago = Math.max(0, Math.round((Date.now() - h.updatedAt) / 1000));
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-zinc-800 bg-zinc-900/60 px-5 py-4">
+    <div className={cx("flex flex-wrap items-center justify-between gap-4 rounded-lg border border-l-4 border-zinc-800 bg-zinc-900/60 px-5 py-4", s.edge)}>
       <div className="flex items-center gap-4">
-        <span className="grid size-11 place-items-center rounded-full text-lg font-bold text-black" style={{ background: s.color }} aria-hidden>
+        <span className={cx("grid size-11 place-items-center rounded-full text-lg font-bold text-white", s.dot)} aria-hidden>
           {s.icon}
         </span>
         <div className="flex flex-col">
@@ -140,7 +140,7 @@ function Banner({ health: h, issues }: { health: HealthData; issues: number }) {
         <span>
           {s.label} · {issues ? `${issues} issue${issues > 1 ? "s" : ""}` : "all checks passing"}
         </span>
-        <span className="tabular-nums">updated {ago}s ago · sampling every 5s · last hour</span>
+        <span className="tabular-nums">updated {ago}s ago · sampling every {Math.round(h.sampleEveryMs / 1000)}s</span>
       </div>
     </div>
   );
@@ -169,7 +169,7 @@ export function ChartCard({ title, subtitle, latest, latestLabel, color, childre
 
 function StatusIcon({ status: s }: { status: HealthStatus }) {
   return (
-    <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-bold text-black" style={{ background: status[s].color }} role="img" aria-label={status[s].label}>
+    <span className={cx("mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-bold text-white", status[s].dot)} role="img" aria-label={status[s].label}>
       {status[s].icon}
     </span>
   );
@@ -209,7 +209,7 @@ function Heatmap({ cells }: { cells: PartitionCell[] }) {
         <div className="flex gap-4">
           {(Object.keys(status) as HealthStatus[]).map((s) => (
             <span key={s} className="flex items-center gap-1.5 text-zinc-400">
-              <span className="size-2.5 rounded-sm" style={{ background: status[s].color }} />
+              <span className={cx("size-2.5 rounded-sm", status[s].dot)} />
               {s === "good" ? "In sync" : s === "warning" ? "Under-replicated" : "Offline"}
             </span>
           ))}
@@ -232,8 +232,7 @@ function Heatmap({ cells }: { cells: PartitionCell[] }) {
                   key={p.partition}
                   onPointerEnter={() => setHover(p)}
                   onPointerLeave={() => setHover(null)}
-                  className="size-3 rounded-[3px] transition hover:scale-125"
-                  style={{ background: status[p.status].color, opacity: p.status === "good" ? 0.75 : 1 }}
+                  className={cx("size-3 rounded-[3px] transition hover:scale-125", status[p.status].dot, p.status === "good" && "opacity-75")}
                 />
               ))}
             </div>

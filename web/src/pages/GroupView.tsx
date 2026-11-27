@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { api, type Group, type ResetMode } from "../api";
+import { api, type Group, type ResetMode, queries } from "../api";
 import { useConfirm } from "../components/Modal";
 import { options, Select } from "../components/Select";
 import { toast } from "../components/Toast";
@@ -12,7 +12,7 @@ export function GroupView() {
   const name = useParams().group ?? "";
   const navigate = useNavigate();
   const client = useQueryClient();
-  const q = useQuery({ queryKey: ["group", cluster, name], queryFn: () => api.group(cluster, name), refetchInterval: 5_000 });
+  const q = useQuery({ ...queries.group(cluster, name), refetchInterval: 5_000 });
   const empty = q.data?.state === "Empty" || q.data?.state === "Dead";
 
   const confirm = useConfirm();
@@ -20,7 +20,9 @@ export function GroupView() {
     mutationFn: () => api.deleteGroup(cluster, name),
     meta: { error: "Could not delete group" },
     onSuccess: () => {
-      client.invalidateQueries({ queryKey: ["groups", cluster] });
+      client.setQueryData(queries.groups(cluster).queryKey, (list) => list?.filter((g) => g.name !== name));
+      client.removeQueries({ queryKey: queries.group(cluster, name).queryKey });
+      client.invalidateQueries({ queryKey: queries.groups(cluster).queryKey });
       toast.success("Consumer group deleted", name);
       navigate("..", { relative: "path" });
     },
@@ -172,7 +174,7 @@ function Reset({ group, cluster, enabled }: { group: Group; cluster: string; ena
       }),
     meta: { error: "Could not reset offsets" },
     onSuccess: () => {
-      client.invalidateQueries({ queryKey: ["group", cluster, group.name] });
+      client.invalidateQueries({ queryKey: queries.group(cluster, group.name).queryKey });
       toast.success("Offsets reset", `${group.name} → ${form.topic} (${describe})`);
     },
   });

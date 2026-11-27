@@ -7,8 +7,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"kaboard/internal/audit"
 	"kaboard/internal/auth"
+	"kaboard/internal/model"
 )
 
 type credentials struct {
@@ -37,7 +37,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.record(r, audit.Entry{User: p.Username, Action: "Initial setup", Target: p.Username, Status: http.StatusOK})
+	s.record(r, model.AuditEntry{User: p.Username, Action: "Initial setup", Target: p.Username, Status: http.StatusOK})
 	s.setCookie(w, r, token)
 	writeJSON(w, http.StatusOK, p)
 }
@@ -54,11 +54,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, new(auth.LockedError)) {
 			status = http.StatusTooManyRequests
 		}
-		s.record(r, audit.Entry{User: in.Username, Action: "Sign in failed", Detail: err.Error(), Status: status})
+		s.record(r, model.AuditEntry{User: in.Username, Action: "Sign in failed", Detail: err.Error(), Status: status})
 		s.fail(w, r, err)
 		return
 	}
-	s.record(r, audit.Entry{User: p.Username, Action: "Sign in", Status: http.StatusOK})
+	s.record(r, model.AuditEntry{User: p.Username, Action: "Sign in", Status: http.StatusOK})
 	s.setCookie(w, r, token)
 	writeJSON(w, http.StatusOK, p)
 }
@@ -93,7 +93,7 @@ func (s *Server) listUsers(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
-	in, err := decode[auth.UserInput](r)
+	in, err := decode[model.UserInput](r)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -108,7 +108,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
-	in, err := decode[auth.UserInput](r)
+	in, err := decode[model.UserInput](r)
 	if err != nil {
 		s.fail(w, r, err)
 		return

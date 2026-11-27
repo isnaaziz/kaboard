@@ -12,9 +12,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"kaboard/internal/audit"
-	"kaboard/internal/auth"
 	"kaboard/internal/kafka"
+	"kaboard/internal/model"
 )
 
 const (
@@ -102,7 +101,7 @@ func requireAdmin(next http.Handler) http.Handler {
 	})
 }
 
-func requireRole(need auth.Role) func(http.Handler) http.Handler {
+func requireRole(need model.Role) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !principalFrom(r).Can(chi.URLParam(r, "cluster"), need) {
@@ -118,7 +117,7 @@ func (s *Server) cluster(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := chi.URLParam(r, "cluster")
 		c, ok := s.reg.Get(name)
-		if !ok || !principalFrom(r).Can(name, auth.RoleViewer) {
+		if !ok || !principalFrom(r).Can(name, model.RoleViewer) {
 			writeError(w, http.StatusNotFound, "cluster not found")
 			return
 		}
@@ -186,14 +185,14 @@ func (s *Server) recordAudit(next http.Handler) http.Handler {
 				target = v
 			}
 		}
-		s.record(r, audit.Entry{
+		s.record(r, model.AuditEntry{
 			User: principalFrom(r).Username, Action: action, Cluster: rctx.URLParam("cluster"),
 			Target: target, Detail: n.detail, Status: ww.Status(),
 		})
 	})
 }
 
-func (s *Server) record(r *http.Request, e audit.Entry) {
+func (s *Server) record(r *http.Request, e model.AuditEntry) {
 	e.IP = clientIP(r)
 	if err := s.audit.Record(e); err != nil {
 		s.log.Error("audit write failed", "err", err)
@@ -210,8 +209,8 @@ func annotate(r *http.Request, target, detail string) {
 	}
 }
 
-func principalFrom(r *http.Request) auth.Principal {
-	p, _ := r.Context().Value(principalKey{}).(auth.Principal)
+func principalFrom(r *http.Request) model.Principal {
+	p, _ := r.Context().Value(principalKey{}).(model.Principal)
 	return p
 }
 
